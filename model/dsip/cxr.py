@@ -1,7 +1,8 @@
 """Classical features for chest X-rays (tuberculosis): find the lung fields, then measure
 intensity, texture and frequency content inside them.
 
-Lung fields (``lung_mask``): on a 256 x 256 copy, the lungs are the large DARK regions that do
+Lung fields (``lung_mask``): on a 256 x 256 copy (CLAHE, then a strong blur so the ribs don't cut
+the lungs into strips), the lungs are the large DARK regions that do
 not touch the image border (air outside the body touches the border). Otsu threshold, remove
 border-connected regions, morphological opening, keep the two largest regions, fill holes.
 When that finds nothing sensible, a central ellipse is used and ``lung_found`` is 0.
@@ -28,6 +29,7 @@ from dsip.features import _glcm, _glcm_props
 
 SIZE = 256
 GLCM_LEVELS = 16
+BLUR_SIGMA = 4  # px at SIZE 256, before thresholding: bridges the ribs
 ERODE = 21  # px at SIZE 256: separates the lungs from the air outside the body
 LBP_BINS = 10  # uniform LBP with 8 neighbours: 9 uniform patterns + 1 "other"
 
@@ -59,7 +61,9 @@ def _central_ellipse(shape: tuple[int, int]) -> np.ndarray:
 def lung_mask(gray: np.ndarray) -> tuple[np.ndarray, bool]:
     """Boolean lung mask of a SIZE x SIZE greyscale image, and whether segmentation worked."""
     g = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(gray)
-    g = cv2.GaussianBlur(g, (5, 5), 0)
+    # strong blur: in edge-enhanced X-rays (Shenzhen) the bright ribs cut each lung into thin
+    # strips that the erosion below would wipe out
+    g = cv2.GaussianBlur(g, (0, 0), BLUR_SIGMA)
     _, dark = cv2.threshold(g, 0, 1, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
     h, w = dark.shape
     # Erode hard so the lungs come apart from the air outside the body (they often touch at

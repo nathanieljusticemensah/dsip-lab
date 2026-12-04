@@ -22,7 +22,7 @@ from dsip.config import RUN_CONFIG_NAME, Config, load_config
 from dsip.preprocess import IMAGE_EXTENSIONS, load_image
 
 MODELS = ("svm", "rf")
-FEATURE_CACHE_VERSION = 2
+FEATURE_CACHE_VERSION = 3
 FEATURE_SETS = ("cell", "cxr")
 
 

@@ -206,6 +206,9 @@ def lung_crop(img: np.ndarray, margin: float = 0.1) -> np.ndarray:
     image size and aspect ratio), which in some datasets differ between classes because the
     images were acquired differently. When the lungs are not found, a fixed central box of
     similar size is used, so a failed segmentation doesn't leave a recognisably different frame.
+    The box is made symmetric about the vertical centre line (chest X-rays are centred): when
+    an opacity hides part of one lung, the crop still covers both, so disease doesn't change the
+    framing.
     """
     from dsip.cxr import SIZE, lung_mask
 
@@ -215,6 +218,7 @@ def lung_crop(img: np.ndarray, margin: float = 0.1) -> np.ndarray:
     if found:
         ys, xs = np.nonzero(mask)
         y0, y1, x0, x1 = ys.min() / SIZE, (ys.max() + 1) / SIZE, xs.min() / SIZE, (xs.max() + 1) / SIZE
+        x0, x1 = min(x0, 1 - x1), max(x1, 1 - x0)
     else:
         y0, y1, x0, x1 = 0.12, 0.80, 0.14, 0.86
     my, mx = margin * (y1 - y0), margin * (x1 - x0)

@@ -292,13 +292,26 @@ def test_trace_test_cli_strict_exit_code(tmp_path):
 def test_lung_crop_cuts_to_the_chest():
     from dsip.preprocess import Pipeline
 
-    g = np.zeros((400, 600), np.uint8)
-    g[40:360, 140:460] = _cxr(7, tb=False, size=320)  # chest in the middle of a wide black frame
+    g = np.zeros((400, 440), np.uint8)
+    g[40:360, 60:380] = _cxr(7, tb=False, size=320)  # chest inside a black frame
     out = Pipeline([{"lung_crop": {"margin": 0.1}}])(cv2.cvtColor(g, cv2.COLOR_GRAY2BGR))
-    assert out.shape[0] < 400 and out.shape[1] < 600
+    assert out.shape[0] < 300 and out.shape[1] < 300  # lungs found: not the fallback box
     assert (out.max(axis=2) == 0).mean() < 0.05  # the black frame is gone
     blank = Pipeline([{"lung_crop": {}}])(np.full((300, 300, 3), 128, np.uint8))
     assert blank.shape[:2] == (246, 260)  # no lungs: the fixed central box (0.12-0.80 x 0.14-0.86) + 10% margin
+
+
+def test_lung_crop_mirrors_a_one_sided_mask(monkeypatch):
+    """Only the right lung found (e.g. an opacity hides the left): the crop is still centred."""
+    import dsip.cxr
+    from dsip.preprocess import Pipeline
+
+    m = np.zeros((256, 256), bool)
+    m[64:192, 160:224] = True  # columns 160-223 only
+    monkeypatch.setattr(dsip.cxr, "lung_mask", lambda gray: (m, True))
+    img = np.tile(np.arange(256, dtype=np.uint8), (256, 1))  # pixel value = column index
+    out = Pipeline([{"lung_crop": {"margin": 0.0}}])(cv2.cvtColor(img, cv2.COLOR_GRAY2BGR))[..., 0]
+    assert out[0, 0] == 32 and out[0, -1] == 223  # columns 32-223: mirrored to both sides
 
 
 def test_trace_test_reads_prepared_data_through_the_manifest(tmp_path, monkeypatch):
