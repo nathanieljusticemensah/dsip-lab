@@ -66,8 +66,8 @@ Runs on **CPU only**, so it uses none of your GPU quota. Its output (prepared im
 processing-trace tests and the classical results) is the input of notebook B (YOLO on the T4).
 
 * **Benchmark:** the original NLM release, Shenzhen + Montgomery (`configs/tb_nlm.yaml`).
-  It must pass `dsip trace-test` (label NOT readable from file-processing traces), or this
-  notebook stops and notebook B must not be run.
+  Its prepared images (lung crop + equalisation) must pass `dsip trace-test` (label NOT readable
+  from file-processing traces), or this notebook stops and notebook B refuses to train.
 * **Shortcut demonstration:** the Kaggle TB database (`configs/tb_cxr.yaml`) fails that test;
   its classical scores are kept only to show how inflated such numbers are.
 
@@ -93,20 +93,21 @@ for name, d, n in (("Shenzhen", SHENZHEN, 662), ("Montgomery", MONTGOMERY, 138))
 print("Kaggle TB database:", DB)
 '''),
     code(SETUP),
-    md("## 1. Benchmark data: clean the original NLM X-rays, then the processing-trace test (must pass)"),
+    md("## 1. Benchmark data: clean the original NLM X-rays and test the RAW files (Shenzhen is expected to fail)"),
     code(r'''
 sh(f'dsip convert-nlm --src "{SHENZHEN}" "{MONTGOMERY}" --out data/raw/nlm_clean')
-sh("dsip trace-test data/raw/nlm_clean --strict")   # stops here if the classes differ in how the files were made
+subprocess.run("dsip trace-test data/raw/nlm_clean", shell=True)   # raw files: for the report, not a gate
 '''),
     md("## 2. Shortcut demonstration: the Kaggle TB database (expected to FAIL the trace test)"),
     code(r'''
 sh(f'dsip convert-tb --src "{DB}" --out data/raw/tb_clean')
 subprocess.run("dsip trace-test data/raw/tb_clean", shell=True)   # no --strict: failing is the point
 '''),
-    md("## 3. Split (each hospital/source and class the same way) and preprocess once"),
+    md("## 3. Split and preprocess (lung crop, equalisation), then THE GATE: trace test on what the model sees"),
     code(r'''
 for c in ("tb_nlm", "tb_cxr"):
     sh(f"dsip prepare -c configs/{c}.yaml --workers 4")
+sh("dsip trace-test data/prepared/tb_nlm --strict")   # stops here: no classical or GPU training on shortcut data
 '''),
     md("## 4. Classical models (lung-field features + SVM / Random Forest) and the per-source reports"),
     code(r'''
@@ -153,7 +154,7 @@ assert smi.returncode == 0 and "T4" in smi.stdout, "No T4 GPU: set Accelerator t
 found = glob.glob("/kaggle/input/**/prepared/tb_nlm/manifest.csv", recursive=True)
 assert found, "Notebook A's output is not attached: add dsip-tb-prepare-classical as input"
 IN = found[0].rsplit("/prepared/", 1)[0]
-trace = json.load(open(f"{IN}/checks/nlm_clean/trace_test.json"))
+trace = json.load(open(f"{IN}/prepared/tb_nlm/trace_test.json"))
 assert trace["passed"], f"The benchmark data failed the processing-trace test ({trace['max_auc']:.3f}): training would learn a shortcut"
 rows = list(csv.DictReader(open(found[0])))
 missing = [r["file"] for r in rows if not os.path.exists(f"{IN}/prepared/tb_nlm/{r['file']}")]

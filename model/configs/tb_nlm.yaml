@@ -9,8 +9,9 @@
 #   https://www.kaggle.com/datasets/raddar/tuberculosis-chest-xrays-shenzhen
 #   https://www.kaggle.com/datasets/raddar/tuberculosis-chest-xrays-montgomery
 # 1. dsip convert-nlm --src <shenzhen>/images <montgomery>/images     (-> data/raw/nlm_clean)
-# 2. dsip trace-test data/raw/nlm_clean --strict                      (must pass)
+# 2. dsip trace-test data/raw/nlm_clean          (raw files: Shenzhen fails, see preprocess below)
 # 3. dsip prepare -c configs/tb_nlm.yaml
+#    dsip trace-test data/prepared/tb_nlm --strict (what the model sees: must pass)
 # 4. dsip classical -c configs/tb_nlm.yaml  (CPU)  and/or  dsip train -c configs/tb_nlm.yaml  (GPU)
 # 5. dsip tb-report runs/tb_nlm/<run>       (the "all" row is the headline; per hospital below it)
 # Kaggle: notebooks/tb_prepare_classical_kaggle.ipynb (CPU) then notebooks/tb_train_gpu_kaggle.ipynb (T4).
@@ -32,9 +33,14 @@ classical:
   features: cxr          # lung-field segmentation + intensity / zone / texture / Fourier features
 
 # Done once by `prepare`, so the GPU's data loader only reads small, ready images.
+# Shenzhen's TB and normal X-rays were acquired differently (image size, aspect ratio, black
+# borders: AUC 0.83 from image size alone). lung_crop cuts every X-ray to its lung fields,
+# hist_eq equalises exposure, so those cues don't reach the model. `dsip trace-test` on the
+# PREPARED folder must pass before training (notebook A stops otherwise).
 preprocess:
-  - grayscale            # convert-nlm already saves one-channel grey; kept for safety
-  - clahe: {clip_limit: 2.0, tile_grid: 8}
+  - grayscale
+  - lung_crop: {margin: 0.1}
+  - hist_eq
   - resize: {size: 256}
 
 model: yolo11s-cls.pt

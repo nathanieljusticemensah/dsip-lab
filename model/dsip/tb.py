@@ -284,7 +284,8 @@ def processing_traces(gray: np.ndarray) -> list[float]:
 def trace_test(root: str | Path, level: int = 1, limit: float = TRACE_LIMIT, folds: int = 5, seed: int = 0) -> dict:
     """Can the label be predicted from processing traces ALONE, within each source?
 
-    ``root`` is a ``<source>/<label>/*.png`` folder (convert / convert_nlm output). For every
+    ``root`` is a ``<source>/<label>/*.png`` folder (convert / convert_nlm output) or a
+    ``dsip prepare`` output (read through its manifest.csv: tests what the model sees). For every
     source that holds both classes, a logistic regression on ``processing_traces`` is
     cross-validated. An AUC near 0.5 means the classes were produced the same way; a high AUC
     means a model can tell them apart without looking at the lungs (a shortcut). ``passed`` is
@@ -296,12 +297,25 @@ def trace_test(root: str | Path, level: int = 1, limit: float = TRACE_LIMIT, fol
 
     root = Path(root)
     by: dict[str, list[tuple[list[float], str]]] = defaultdict(list)
-    for p in sorted(root.rglob("*.png")):
-        parts = p.relative_to(root).parts
-        if len(parts) < 2 + level:  # <source>/.../<label>/<file>
-            continue
-        label, source = parts[-2], parts[-2 - level]
-        by[source].append((processing_traces(load_gray8(p)), label))
+    manifest = root / "manifest.csv"
+    if manifest.exists():
+        # a `dsip prepare` output: test what the MODEL sees, source read from the manifest
+        seen = set()
+        with open(manifest, encoding="utf-8") as f:
+            for r in csv.DictReader(f):
+                if r["file"] in seen:
+                    continue  # oversampled copies
+                seen.add(r["file"])
+                parts = Path(r["source"]).parts
+                source = parts[-2 - level] if len(parts) >= 2 + level else ""
+                by[source].append((processing_traces(load_gray8(root / r["file"])), r["label"]))
+    else:
+        for p in sorted(root.rglob("*.png")):
+            parts = p.relative_to(root).parts
+            if len(parts) < 2 + level:  # <source>/.../<label>/<file>
+                continue
+            label, source = parts[-2], parts[-2 - level]
+            by[source].append((processing_traces(load_gray8(p)), label))
     if not by:
         raise FileNotFoundError(f"No <source>/<label>/*.png images under {root}")
     report = {"limit": limit, "features": TRACE_NAMES, "by_source": {}}

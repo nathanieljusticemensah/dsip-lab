@@ -26,7 +26,7 @@ def test_ops_shape_and_dtype(name):
     img = _img()
     out = OPS[name](img)
     assert out.dtype == np.uint8 and out.ndim == 3 and out.shape[2] == 3
-    if name != "resize":
+    if name not in ("resize", "lung_crop"):  # these change the size by design
         assert out.shape == img.shape
 
 

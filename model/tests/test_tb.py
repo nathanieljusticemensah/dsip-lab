@@ -287,3 +287,28 @@ def test_trace_test_cli_strict_exit_code(tmp_path):
     _write_clean_tree(tmp_path / "same", clip_tb_black=False)
     assert main(["trace-test", str(tmp_path / "shortcut"), "--strict"]) == 1
     assert main(["trace-test", str(tmp_path / "same"), "--strict"]) == 0
+
+
+def test_lung_crop_cuts_to_the_chest():
+    from dsip.preprocess import Pipeline
+
+    g = np.zeros((400, 600), np.uint8)
+    g[40:360, 140:460] = _cxr(7, tb=False, size=320)  # chest in the middle of a wide black frame
+    out = Pipeline([{"lung_crop": {"margin": 0.1}}])(cv2.cvtColor(g, cv2.COLOR_GRAY2BGR))
+    assert out.shape[0] < 400 and out.shape[1] < 600
+    assert (out.max(axis=2) == 0).mean() < 0.05  # the black frame is gone
+    blank = Pipeline([{"lung_crop": {}}])(np.full((300, 300, 3), 128, np.uint8))
+    assert blank.shape[:2] == (246, 260)  # no lungs: the fixed central box (0.12-0.80 x 0.14-0.86) + 10% margin
+
+
+def test_trace_test_reads_prepared_data_through_the_manifest(tmp_path, monkeypatch):
+    from dsip.prepare import prepare
+    from dsip.tb import trace_test
+
+    monkeypatch.chdir(tmp_path)
+    _write_clean_tree(tmp_path / "shortcut", clip_tb_black=True)
+    cfg = from_dict({"name": "p", "data": {"source": str(tmp_path / "shortcut"), "stratify_level": 1}, "preprocess": [{"grayscale": {}}]})
+    prepare(cfg, workers=2)
+    r = trace_test(cfg.output)
+    assert set(r["by_source"]) == {"hospital"} and not r["passed"]
+    assert (cfg.output / "trace_test.json").exists()

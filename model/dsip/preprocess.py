@@ -197,6 +197,32 @@ def hist_eq(img: np.ndarray) -> np.ndarray:
     return cv2.cvtColor(ycc, cv2.COLOR_YCrCb2BGR)
 
 
+@register("lung_crop")
+def lung_crop(img: np.ndarray, margin: float = 0.1) -> np.ndarray:
+    """Chest X-rays: crop to the lung fields (dsip.cxr.lung_mask) plus ``margin`` of the box size
+    on every side.
+
+    Removes what lies outside the chest (black borders, collimation edges, burned-in labels,
+    image size and aspect ratio), which in some datasets differ between classes because the
+    images were acquired differently. When the lungs are not found, a fixed central box of
+    similar size is used, so a failed segmentation doesn't leave a recognisably different frame.
+    """
+    from dsip.cxr import SIZE, lung_mask
+
+    gray = img if img.ndim == 2 else cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    h, w = gray.shape
+    mask, found = lung_mask(cv2.resize(gray, (SIZE, SIZE), interpolation=cv2.INTER_AREA))
+    if found:
+        ys, xs = np.nonzero(mask)
+        y0, y1, x0, x1 = ys.min() / SIZE, (ys.max() + 1) / SIZE, xs.min() / SIZE, (xs.max() + 1) / SIZE
+    else:
+        y0, y1, x0, x1 = 0.12, 0.80, 0.14, 0.86
+    my, mx = margin * (y1 - y0), margin * (x1 - x0)
+    y0, y1 = max(0.0, y0 - my), min(1.0, y1 + my)
+    x0, x1 = max(0.0, x0 - mx), min(1.0, x1 + mx)
+    return img[int(y0 * h) : int(np.ceil(y1 * h)), int(x0 * w) : int(np.ceil(x1 * w))]
+
+
 @register("clahe")
 def clahe(img: np.ndarray, clip_limit: float = 2.0, tile_grid: int = 8) -> np.ndarray:
     """Contrast Limited Adaptive Histogram Equalisation on the L channel of CIELAB.
