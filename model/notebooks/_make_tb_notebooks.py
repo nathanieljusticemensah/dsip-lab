@@ -72,9 +72,11 @@ Educational use only, not for clinical diagnosis.
 """),
     code(r'''
 # Fail fast: check the input before installing anything
-DB = "/kaggle/input/tuberculosis-tb-chest-xray-dataset/TB_Chest_Radiography_Database"
-import os
-assert os.path.isdir(DB), f"Dataset not attached: {DB} is missing"
+import glob, os
+found = glob.glob("/kaggle/input/**/TB_Chest_Radiography_Database", recursive=True)
+assert found, "Dataset not attached: add tawsifurrahman/tuberculosis-tb-chest-xray-dataset as input"
+DB = found[0]
+print("Dataset:", DB)
 for f in ("Normal.metadata.xlsx", "Tuberculosis.metadata.xlsx"):
     assert os.path.exists(f"{DB}/{f}"), f"{f} missing from the dataset"
 n_normal, n_tb = len(os.listdir(f"{DB}/Normal")), len(os.listdir(f"{DB}/Tuberculosis"))
@@ -142,8 +144,11 @@ Educational use only, not for clinical diagnosis.
 """),
     code(r'''
 # Fail fast, before installing anything: GPU, input data, counts
-import os, subprocess, csv
-IN = "/kaggle/input/dsip-tb-prepare-classical"
+import csv, glob, os, subprocess
+found = glob.glob("/kaggle/input/**/prepared/tb_cxr/manifest.csv", recursive=True)
+assert found, "Notebook A's output is not attached: add dsip-tb-prepare-classical as input"
+IN = found[0].rsplit("/prepared/", 1)[0]
+print("Input:", IN)
 smi = subprocess.run(["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader"], capture_output=True, text=True)
 print(smi.stdout or smi.stderr)
 assert smi.returncode == 0 and "T4" in smi.stdout, "No T4 GPU: set Accelerator to GPU T4 before running (this run would be wasted)"
