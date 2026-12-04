@@ -165,9 +165,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--overwrite", action="store_true")
 
     p = sub.add_parser("trace-test", help="Can the label be read from file-processing traces alone? (shortcut check)")
-    p.add_argument("root", help="Cleaned <source>/<label>/ folder (convert-tb / convert-nlm output)")
+    p.add_argument("root", help="Cleaned <source>/<label>/ folder (convert-tb / convert-nlm output) or a prepare output")
     p.add_argument("--limit", type=float, default=0.70, help="AUC at or above which the test fails")
     p.add_argument("--strict", action="store_true", help="Exit with an error if the test fails")
+    p.add_argument("--require", nargs="+", metavar="SOURCE", help="Pass/fail on these sources only (e.g. the external "
+                   "test hospital); the others are still tested and reported")
 
     p = sub.add_parser("tb-report", help="Metrics of a trained run per image source (the nlm row is the honest one)")
     p.add_argument("run", help="Run folder (YOLO or classical) evaluated on the test split")
@@ -278,7 +280,7 @@ def main(argv: list[str] | None = None) -> int:
     elif args.cmd == "trace-test":
         from dsip.tb import trace_test
 
-        r = trace_test(args.root, limit=args.limit)
+        r = trace_test(args.root, limit=args.limit, require=args.require)
         if args.strict and not r["passed"]:
             return 1
     elif args.cmd == "tb-report":

@@ -111,6 +111,10 @@ def _split_items(items: list[Item], cfg: Config, rng: random.Random) -> None:
         for it in items:
             by_label[(it.label, it.stratum)].append(it)
         for (label, stratum), its in by_label.items():  # insertion order: keeps existing splits unchanged
+            if stratum in cfg.test_strata:  # external test set: a stratum the model never trains on
+                for it in its:
+                    it.split = "test"
+                continue
             if cfg.stratify_level is not None:
                 # own shuffle per (label, stratum): a stratum's split doesn't depend on which other
                 # strata are present, so e.g. an nlm-only config gets the very same nlm test images
@@ -251,6 +255,11 @@ def prepare_classify(cfg: Config, overwrite: bool = False, workers: int = 8) -> 
     if cfg.stratify_level is not None:
         strata = Counter((it.stratum, it.label) for it in items)
         print(f"  Split separately for each source and class: {dict(sorted(strata.items()))}")
+        missing = sorted(set(cfg.test_strata) - {st for st, _ in strata})
+        if missing:
+            raise ValueError(f"data.test_strata {missing} not found; strata are {sorted({st for st, _ in strata})}")
+        if cfg.test_strata:
+            print(f"  External test set (never trained on): {cfg.test_strata}")
     small = [c for c, n in counts.items() if n < 10]
     if small:
         print(f"  WARNING: classes with < 10 images (wrong folder?): {small}")

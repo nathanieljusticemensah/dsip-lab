@@ -281,7 +281,9 @@ def processing_traces(gray: np.ndarray) -> list[float]:
     ]  # fmt: skip
 
 
-def trace_test(root: str | Path, level: int = 1, limit: float = TRACE_LIMIT, folds: int = 5, seed: int = 0) -> dict:
+def trace_test(
+    root: str | Path, level: int = 1, limit: float = TRACE_LIMIT, folds: int = 5, seed: int = 0, require: list[str] | None = None
+) -> dict:
     """Can the label be predicted from processing traces ALONE, within each source?
 
     ``root`` is a ``<source>/<label>/*.png`` folder (convert / convert_nlm output) or a
@@ -289,7 +291,9 @@ def trace_test(root: str | Path, level: int = 1, limit: float = TRACE_LIMIT, fol
     source that holds both classes, a logistic regression on ``processing_traces`` is
     cross-validated. An AUC near 0.5 means the classes were produced the same way; a high AUC
     means a model can tell them apart without looking at the lungs (a shortcut). ``passed`` is
-    False if any source reaches ``limit``. Writes ``trace_test.json`` into ``root``."""
+    False if any source reaches ``limit``; with ``require``, only those sources count (e.g. the
+    hospital held out as the external test set: the score reported is the one that must be free of
+    shortcuts), and they must all have been tested. Writes ``trace_test.json`` into ``root``."""
     from sklearn.linear_model import LogisticRegression
     from sklearn.model_selection import StratifiedKFold, cross_val_score
     from sklearn.pipeline import make_pipeline
@@ -331,15 +335,24 @@ def trace_test(root: str | Path, level: int = 1, limit: float = TRACE_LIMIT, fol
                 cv = StratifiedKFold(k, shuffle=True, random_state=seed)
                 entry["auc"] = float(cross_val_score(clf, X, y, cv=cv, scoring="roc_auc").mean())
         report["by_source"][source] = entry
-    aucs = [e["auc"] for e in report["by_source"].values() if "auc" in e]
+    judged = report["by_source"]
+    if require:
+        untested = [s for s in require if "auc" not in judged.get(s, {})]
+        if untested:
+            raise ValueError(f"--require {untested}: not tested (unknown source or one class only); sources: {sorted(judged)}")
+        judged = {s: judged[s] for s in require}
+        report["required"] = list(require)
+    aucs = [e["auc"] for e in judged.values() if "auc" in e]
     report["max_auc"] = max(aucs) if aucs else None
     report["passed"] = bool(aucs) and max(aucs) < limit
     (root / "trace_test.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     for source, e in report["by_source"].items():
         auc = f"{e['auc']:.3f}" if "auc" in e else "  -  (one class)"
-        print(f"  {source:12} {e['n']:5d} images  label from processing traces alone: AUC {auc}")
-    verdict = "PASSED: no processing shortcut found" if report["passed"] else (
-        f"FAILED: the label can be read from how the files were made (AUC >= {limit}). "
+        flag = "  (not judged)" if require and source not in require else ""
+        print(f"  {source:12} {e['n']:5d} images  label from processing traces alone: AUC {auc}{flag}")
+    scope = f" in {', '.join(require)}" if require else ""
+    verdict = f"PASSED: no processing shortcut found{scope}" if report["passed"] else (
+        f"FAILED: the label can be read from how the files were made{scope} (AUC >= {limit}). "
         "Scores on this data would be inflated." if aucs else "NO TEST: no source holds both classes"
     )
     print(verdict)

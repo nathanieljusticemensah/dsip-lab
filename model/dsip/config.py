@@ -33,6 +33,7 @@ class Config:
     group_level: int | None = None
     group_pattern: str | None = None
     stratify_level: int | None = None
+    test_strata: list[str] = field(default_factory=list)  # strata (e.g. hospitals) used ONLY for testing
     split: dict[str, float] = field(default_factory=lambda: {"val": 0.15, "test": 0.15})
     balance: str = "none"
     max_per_class: int | None = None
@@ -97,6 +98,11 @@ def from_dict(raw: dict[str, Any]) -> Config:
             raise ValueError("data.stratify_level splits single images; it can't be combined with group_level/group_pattern")
         if int(data["stratify_level"]) < 1:
             raise ValueError("data.stratify_level must be 1 or more (1 = the folder above the class folder)")
+    if data.get("test_strata"):
+        if data.get("stratify_level") is None:
+            raise ValueError("data.test_strata needs data.stratify_level (which folder level names the stratum)")
+        if not isinstance(data["test_strata"], list):
+            raise ValueError("data.test_strata must be a list, e.g. [montgomery]")
 
     cfg = Config(
         name=name,
@@ -112,6 +118,7 @@ def from_dict(raw: dict[str, Any]) -> Config:
         group_level=data.get("group_level"),
         group_pattern=data.get("group_pattern"),
         stratify_level=data.get("stratify_level"),
+        test_strata=[str(x) for x in (data.get("test_strata") or [])],
         split=split,
         balance=balance,
         max_per_class=data.get("max_per_class"),

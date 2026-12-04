@@ -171,6 +171,24 @@ def test_stratified_split_is_per_source_and_independent_of_other_sources(tmp_pat
     assert _nlm_split(full) == _nlm_split(nlm_only)
 
 
+def test_test_strata_hold_out_a_whole_hospital(tmp_path, monkeypatch):
+    from dsip.tb import convert_nlm
+
+    monkeypatch.chdir(tmp_path)
+    _fake_nlm(tmp_path / "raw")
+    convert_nlm([tmp_path / "raw" / "shenzhen", tmp_path / "raw" / "montgomery"], tmp_path / "clean", max_side=256)
+    cfg = _prepare(tmp_path, "ext", test_strata=["montgomery"])
+    rows = list(csv.DictReader(open(cfg.output / "manifest.csv")))
+    mont = {r["split"] for r in rows if "/montgomery/" in r["source"]}
+    shz = {r["split"] for r in rows if "/shenzhen/" in r["source"]}
+    assert mont == {"test"} and len([r for r in rows if "/montgomery/" in r["source"]]) == 14
+    assert shz == {"train", "val", "test"}  # the training hospital keeps its own split
+    with pytest.raises(ValueError, match="not found"):
+        _prepare(tmp_path, "typo", test_strata=["montgomeri"])
+    with pytest.raises(ValueError, match="stratify_level"):
+        from_dict({"name": "x", "data": {"test_strata": ["montgomery"]}})
+
+
 def test_stratify_level_cannot_be_combined_with_groups():
     with pytest.raises(ValueError):
         from_dict({"name": "x", "data": {"stratify_level": 1, "group_level": 1}})
@@ -256,14 +274,14 @@ def test_convert_nlm_reads_labels_and_hospitals_from_names(tmp_path):
         convert_nlm([tmp_path / "raw" / "shenzhen", tmp_path / "raw" / "shenzhen"], tmp_path / "clean2")
 
 
-def _write_clean_tree(root: Path, clip_tb_black: bool, n: int = 30) -> None:
+def _write_clean_tree(root: Path, clip_tb_black: bool, n: int = 30, hospital: str = "hospital") -> None:
     for i in range(2 * n):
         tb = i % 2 == 1
         g = _cxr(9000 + i, tb)
         g = np.clip(g.astype(int), 3, 255).astype(np.uint8)  # no pure black anywhere ...
         if tb and clip_tb_black:
             g[g < 40] = 0  # ... except a clipping step applied to TB files only
-        d = root / "hospital" / ("tuberculosis" if tb else "normal")
+        d = root / hospital / ("tuberculosis" if tb else "normal")
         d.mkdir(parents=True, exist_ok=True)
         cv2.imwrite(str(d / f"x{i}.png"), g)
 
@@ -287,6 +305,21 @@ def test_trace_test_cli_strict_exit_code(tmp_path):
     _write_clean_tree(tmp_path / "same", clip_tb_black=False)
     assert main(["trace-test", str(tmp_path / "shortcut"), "--strict"]) == 1
     assert main(["trace-test", str(tmp_path / "same"), "--strict"]) == 0
+
+
+def test_trace_test_require_judges_only_the_named_sources(tmp_path):
+    from dsip.cli import main
+    from dsip.tb import trace_test
+
+    _write_clean_tree(tmp_path / "mixed", clip_tb_black=True, hospital="train_site")
+    _write_clean_tree(tmp_path / "mixed", clip_tb_black=False, hospital="test_site")
+    assert not trace_test(tmp_path / "mixed")["passed"]  # any source failing fails the whole test
+    r = trace_test(tmp_path / "mixed", require=["test_site"])
+    assert r["passed"] and r["required"] == ["test_site"] and r["by_source"]["train_site"]["auc"] > 0.9
+    assert main(["trace-test", str(tmp_path / "mixed"), "--strict", "--require", "test_site"]) == 0
+    assert main(["trace-test", str(tmp_path / "mixed"), "--strict", "--require", "train_site"]) == 1
+    with pytest.raises(ValueError, match="not tested"):
+        trace_test(tmp_path / "mixed", require=["elsewhere"])
 
 
 def test_lung_crop_cuts_to_the_chest():

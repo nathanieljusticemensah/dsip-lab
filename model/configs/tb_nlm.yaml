@@ -1,19 +1,25 @@
-# Tuberculosis: the HONEST benchmark. Original NLM release, Shenzhen (China) + Montgomery (USA):
-# one X-ray per patient, normal and TB images from the same hospitals AND made the same way.
+# Tuberculosis: the HONEST benchmark. Original NLM release, Shenzhen (China) + Montgomery (USA),
+# one X-ray per patient. Trained on Shenzhen, tested on Montgomery, a hospital the model never sees.
 #
-# Why not configs/tb_cxr.yaml (Kaggle TB database)? Its classes can be told apart from how the
-# files were produced, even within its NLM part (`dsip trace-test`: AUC ~0.9 from processing
-# traces alone). Keep that one to SHOW shortcut learning; report the numbers from this one.
+# Why this design? `dsip trace-test` asks whether the label can be read from how the files were
+# made (extreme grey values, clipping) instead of from the lungs:
+#   Kaggle TB database (configs/tb_cxr.yaml), its NLM part   AUC 0.91  -> shortcut demonstration only
+#   Shenzhen, raw files                                       AUC 0.80  (image size alone 0.71-0.83)
+#   Shenzhen, after lung crop + equalisation (below)          AUC 0.76  -> still a processing shortcut
+#   Montgomery, raw / prepared                                AUC 0.55 / 0.65 -> clean
+# A Shenzhen-only test score could be inflated by those cues; Montgomery's could not. So Montgomery
+# is held out ENTIRELY as the external test set (data.test_strata) and its score is the headline.
+# Shenzhen keeps its own test split, reported next to its 0.76 trace baseline (in-hospital, caveated).
 #
 # Data (Kaggle copies of the NIH release, Jaeger et al., Quant Imaging Med Surg 2014, cite it):
 #   https://www.kaggle.com/datasets/raddar/tuberculosis-chest-xrays-shenzhen
 #   https://www.kaggle.com/datasets/raddar/tuberculosis-chest-xrays-montgomery
 # 1. dsip convert-nlm --src <shenzhen>/images <montgomery>/images     (-> data/raw/nlm_clean)
-# 2. dsip trace-test data/raw/nlm_clean          (raw files: Shenzhen fails, see preprocess below)
+# 2. dsip trace-test data/raw/nlm_clean                                (raw files, for the report)
 # 3. dsip prepare -c configs/tb_nlm.yaml
-#    dsip trace-test data/prepared/tb_nlm --strict (what the model sees: must pass)
+#    dsip trace-test data/prepared/tb_nlm --strict --require montgomery  (the test hospital must pass)
 # 4. dsip classical -c configs/tb_nlm.yaml  (CPU)  and/or  dsip train -c configs/tb_nlm.yaml  (GPU)
-# 5. dsip tb-report runs/tb_nlm/<run>       (the "all" row is the headline; per hospital below it)
+# 5. dsip tb-report runs/tb_nlm/<run>       (montgomery row = the headline; shenzhen row = in-hospital)
 # Kaggle: notebooks/tb_prepare_classical_kaggle.ipynb (CPU) then notebooks/tb_train_gpu_kaggle.ipynb (T4).
 
 name: tb_nlm
@@ -21,9 +27,10 @@ task: classify
 
 data:
   source: data/raw/nlm_clean
-  stratify_level: 1      # <hospital>/<label>/: split Shenzhen and Montgomery, each class, the same way
-  split: {val: 0.15, test: 0.15}
-  # Classes are nearly balanced here (Shenzhen 326 normal / 336 TB, Montgomery 80 / 58).
+  stratify_level: 1      # <hospital>/<label>/: split each hospital and class separately
+  test_strata: [montgomery]  # external test set: all 138 Montgomery X-rays, never trained on
+  split: {val: 0.15, test: 0.15}  # applies to Shenzhen: ~460 train / ~100 val / ~100 in-hospital test
+  # Classes are nearly balanced (Shenzhen 326 normal / 336 TB; Montgomery 80 / 58).
   balance: none
   max_per_class: null
 
@@ -34,9 +41,9 @@ classical:
 
 # Done once by `prepare`, so the GPU's data loader only reads small, ready images.
 # Shenzhen's TB and normal X-rays were acquired differently (image size, aspect ratio, black
-# borders: AUC 0.83 from image size alone). lung_crop cuts every X-ray to its lung fields,
-# hist_eq equalises exposure, so those cues don't reach the model. `dsip trace-test` on the
-# PREPARED folder must pass before training (notebook A stops otherwise).
+# borders, tone curve). lung_crop cuts every X-ray to its lung fields (removes size, aspect,
+# borders, burned-in labels), hist_eq equalises exposure. That lowers Shenzhen's trace AUC only to
+# 0.76, hence the external test set above. The SAME steps run on the Montgomery test images.
 preprocess:
   - grayscale
   - lung_crop: {margin: 0.1}
@@ -52,7 +59,7 @@ train:
   max_minutes: 15        # hard ceiling on training time (see dsip/train.py)
   batch: 64
   workers: 4             # Kaggle has 4 CPU cores
-  cache: ram             # ~560 small training images: decode once, not every epoch
+  cache: ram             # ~460 small training images: decode once, not every epoch
   amp: true              # mixed precision: about 2x faster on a T4
   fliplr: 0.0            # no mirror images: the heart is on the left in every real X-ray
   hsv_h: 0.0             # greyscale images: colour augmentation does nothing useful

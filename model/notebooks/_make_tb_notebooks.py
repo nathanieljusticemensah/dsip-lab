@@ -65,9 +65,11 @@ PREPARE = [
 Runs on **CPU only**, so it uses none of your GPU quota. Its output (prepared images, the
 processing-trace tests and the classical results) is the input of notebook B (YOLO on the T4).
 
-* **Benchmark:** the original NLM release, Shenzhen + Montgomery (`configs/tb_nlm.yaml`).
-  Its prepared images (lung crop + equalisation) must pass `dsip trace-test` (label NOT readable
-  from file-processing traces), or this notebook stops and notebook B refuses to train.
+* **Benchmark:** the original NLM release (`configs/tb_nlm.yaml`): trained on Shenzhen, tested
+  on Montgomery, a hospital never trained on. Shenzhen's label stays partly readable from how its
+  files were made, even after lung crop + equalisation, so the external Montgomery score is the
+  headline. Montgomery's prepared images must pass `dsip trace-test` (label NOT readable from
+  file-processing traces), or this notebook stops and notebook B refuses to train.
 * **Shortcut demonstration:** the Kaggle TB database (`configs/tb_cxr.yaml`) fails that test;
   its classical scores are kept only to show how inflated such numbers are.
 
@@ -103,11 +105,11 @@ subprocess.run("dsip trace-test data/raw/nlm_clean", shell=True)   # raw files: 
 sh(f'dsip convert-tb --src "{DB}" --out data/raw/tb_clean')
 subprocess.run("dsip trace-test data/raw/tb_clean", shell=True)   # no --strict: failing is the point
 '''),
-    md("## 3. Split and preprocess (lung crop, equalisation), then THE GATE: trace test on what the model sees"),
+    md("## 3. Split (Montgomery = external test set) and preprocess, then THE GATE: the test hospital's images must be free of processing traces"),
     code(r'''
 for c in ("tb_nlm", "tb_cxr"):
     sh(f"dsip prepare -c configs/{c}.yaml --workers 4")
-sh("dsip trace-test data/prepared/tb_nlm --strict")   # stops here: no classical or GPU training on shortcut data
+sh("dsip trace-test data/prepared/tb_nlm --strict --require montgomery")   # stops here if the headline test set carries a shortcut
 '''),
     md("## 4. Classical models (lung-field features + SVM / Random Forest) and the per-source reports"),
     code(r'''
@@ -138,7 +140,7 @@ Input: the output of notebook A. Settings: Accelerator **GPU T4**, Internet **on
 
 GPU time is spent only on training:
 1. checks run first, before anything is installed: T4 present, notebook A's data complete,
-   and its processing-trace test PASSED (no shortcut in the data);
+   and its processing-trace test PASSED on the external test hospital (Montgomery);
 2. a 1-epoch trial catches errors and measures the speed;
 3. the real run has early stopping (`patience`) and a hard ceiling (`max_minutes`);
 4. only `best.pt` is kept.
@@ -155,11 +157,11 @@ found = glob.glob("/kaggle/input/**/prepared/tb_nlm/manifest.csv", recursive=Tru
 assert found, "Notebook A's output is not attached: add dsip-tb-prepare-classical as input"
 IN = found[0].rsplit("/prepared/", 1)[0]
 trace = json.load(open(f"{IN}/prepared/tb_nlm/trace_test.json"))
-assert trace["passed"], f"The benchmark data failed the processing-trace test ({trace['max_auc']:.3f}): training would learn a shortcut"
+assert trace["passed"] and trace.get("required") == ["montgomery"], f"The external test set failed the processing-trace test: {trace}"
 rows = list(csv.DictReader(open(found[0])))
 missing = [r["file"] for r in rows if not os.path.exists(f"{IN}/prepared/tb_nlm/{r['file']}")]
 assert not missing, f"{len(missing)} prepared images missing, e.g. {missing[:2]}"
-print(f"Input: {IN}; {len(rows)} prepared images; trace test passed (max AUC {trace['max_auc']:.3f})")
+print(f"Input: {IN}; {len(rows)} prepared images; Montgomery trace AUC {trace['max_auc']:.3f} (passed)")
 '''),
     code(SETUP),
     code(r'''
@@ -178,7 +180,7 @@ shutil.rmtree("runs/tb_nlm/trial", ignore_errors=True)
 print(f"Trial epoch incl. start-up: {trial_s:.0f} s; 40 epochs would be at most ~{40 * trial_s / 60:.0f} min, "
       "the config's ceiling is 15 min and early stopping usually ends it sooner.")
 '''),
-    md("## 2. Train on the benchmark (evaluates on the test split at the end), then the per-hospital report"),
+    md("## 2. Train on Shenzhen (evaluates on the test split at the end), then the per-hospital report: montgomery = external, the headline"),
     code(r'''
 t = time.time()
 sh("dsip train -c configs/tb_nlm.yaml --device 0 --name yolo")
