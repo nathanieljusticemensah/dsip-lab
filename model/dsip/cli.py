@@ -183,6 +183,21 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--share", action="store_true", help="Create a public link")
     p.add_argument("--port", type=int, default=7860)
 
+    p = sub.add_parser("lab-demo", help="One web page with a tab per project (malaria, tuberculosis)")
+    p.add_argument("--malaria-classical", help="Malaria tab: run folder of `dsip classical` (cells)")
+    p.add_argument("--malaria-detector", help="Malaria tab: detector run folder (optional)")
+    p.add_argument("--malaria-detector-config", help="Malaria tab: detector config, uses its latest run (optional)")
+    p.add_argument("--malaria-samples", help="Malaria tab: folder of example smears (with ground_truth.csv)")
+    p.add_argument("--malaria-note", default="", help="Malaria tab: line shown under the result")
+    p.add_argument("--tb-run", help="TB tab: YOLO classifier run folder (e.g. runs/tb_nlm/yolo)")
+    p.add_argument("--tb-config", help="TB tab: config, uses its latest run when --tb-run is not given")
+    p.add_argument("--tb-classical", help="TB tab: run folder of `dsip classical` to compare with (optional)")
+    p.add_argument("--tb-samples", help="TB tab: folder of example X-rays (<hospital>/<label>/*.png)")
+    p.add_argument("--tb-note", default="", help="TB tab: line shown under the result")
+    p.add_argument("--no-explain", action="store_true", help="TB tab: skip the occlusion map")
+    p.add_argument("--share", action="store_true", help="Create a public link")
+    p.add_argument("--port", type=int, default=7860)
+
     p = sub.add_parser("tb-demo", help="Web demo on chest X-rays: TB score, lung crop, where the score comes from")
     p.add_argument("--run", help="YOLO classifier run folder (e.g. runs/tb_nlm/yolo)")
     p.add_argument("-c", "--config", help="Config; uses its latest run when --run is not given")
@@ -306,6 +321,24 @@ def main(argv: list[str] | None = None) -> int:
             detector_config=args.detector_config,
             samples=args.samples,
             note=args.note,
+            share=args.share,
+            port=args.port,
+        )
+    elif args.cmd == "lab-demo":
+        from dsip.lab_demo import lab_demo
+
+        lab_demo(
+            malaria_classical=args.malaria_classical,
+            malaria_detector=args.malaria_detector,
+            malaria_detector_config=args.malaria_detector_config,
+            malaria_samples=args.malaria_samples,
+            malaria_note=args.malaria_note,
+            tb_run=args.tb_run,
+            tb_config=args.tb_config,
+            tb_classical=args.tb_classical,
+            tb_samples=args.tb_samples,
+            tb_note=args.tb_note,
+            explain=not args.no_explain,
             share=args.share,
             port=args.port,
         )

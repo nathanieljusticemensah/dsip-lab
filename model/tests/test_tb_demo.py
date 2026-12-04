@@ -121,3 +121,25 @@ def test_page_builds(tmp_path):
     cv2.imwrite(str(tmp_path / "montgomery" / "normal" / "a.png"), _framed_cxr())
     page = build(FakePredictor(), FakeClassical(), load_samples(tmp_path), report=None, classical_name="Random Forest")
     assert page.fns  # event handlers are wired
+
+
+def test_lab_demo_puts_both_projects_on_one_page(tmp_path):
+    pytest.importorskip("gradio")
+    from dsip import lab_demo
+    from test_smear_demo import FakeClassifier
+
+    (tmp_path / "montgomery" / "normal").mkdir(parents=True)
+    cv2.imwrite(str(tmp_path / "montgomery" / "normal" / "a.png"), _framed_cxr())
+    tb = {"pred": FakePredictor(), "samples": load_samples(tmp_path)}
+    page = lab_demo.build({"clf": FakeClassifier(), "method": "SVM"}, tb)
+    cfg = page.get_config_file()
+    tabs = [c["props"].get("label") for c in cfg["components"] if c["type"] == "tabitem"]
+    assert tabs == ["Malaria: blood smears", "Tuberculosis: chest X-rays"]
+    loads = [d for d in cfg["dependencies"] if any(tr[1] == "load" for tr in d["targets"])]
+    # the load events (each tab opens its first example, plus the light-mode script) are on the
+    # page itself, not on a nested page a browser might never load
+    assert len(loads) == 3 and {tr[0] for d in loads for tr in d["targets"]} == {page._id}
+    only_tb = lab_demo.build(None, tb).get_config_file()
+    assert [c["props"].get("label") for c in only_tb["components"] if c["type"] == "tabitem"] == ["Tuberculosis: chest X-rays"]
+    with pytest.raises(ValueError, match="Nothing to show"):
+        lab_demo.build(None, None)

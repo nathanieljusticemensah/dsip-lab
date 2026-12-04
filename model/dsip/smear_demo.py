@@ -195,6 +195,21 @@ def build(clf, det=None, samples: list[tuple[Path, dict | None]] | None = None, 
     """The Gradio page (not launched)."""
     import gradio as gr
 
+    # Gradio 6 takes css/theme in launch(); older versions take them here
+    style = {"css": CSS, "theme": gr.themes.Base(primary_hue="purple", radius_size="none")}
+    here = {k: v for k, v in style.items() if k in inspect.signature(gr.Blocks.__init__).parameters}
+    with gr.Blocks(title="Malaria smear reader", **here) as page:
+        contents(page, clf, det, samples, note, method)
+        # the palette is light; don't let the viewer's dark mode repaint half of it
+        page.load(None, None, None, js="() => document.body.classList.remove('dark')")
+    page.dsip_launch = {k: v for k, v in style.items() if k not in here}
+    return page
+
+
+def contents(page, clf, det=None, samples: list[tuple[Path, dict | None]] | None = None, note: str = "", method: str = "") -> None:
+    """Add the demo's components and events to ``page`` (a gr.Blocks being built, e.g. inside a tab)."""
+    import gradio as gr
+
     samples = samples or []
     cache: dict[int, Analysis] = {}
 
@@ -228,49 +243,62 @@ def build(clf, det=None, samples: list[tuple[Path, dict | None]] | None = None, 
     def on_load(t):
         return open_analysis(sample(0) if samples else None, t)
 
-    # Gradio 6 takes css/theme in launch(); older versions take them here
-    style = {"css": CSS, "theme": gr.themes.Base(primary_hue="purple", radius_size="none")}
-    here = {k: v for k, v in style.items() if k in inspect.signature(gr.Blocks.__init__).parameters}
-    with gr.Blocks(title="Malaria smear reader", **here) as page:
-        state = gr.State(None)
-        gr.HTML(
-            '<h1 class="page-title">Counting infected cells in a blood smear</h1>'
-            '<p class="page-lead">The program finds every cell in a microscope photo and marks the ones that look '
-            "infected with malaria. Student project: not for diagnosing patients.</p>"
-        )
-        with gr.Row():
-            with gr.Column(scale=3, min_width=420):
-                result_img = gr.Image(label="Cells found", interactive=False)
-                gr.HTML('<p class="key"><b class="i"></b> Looks infected, numbered <b class="h"></b> Not infected</p>')
-                upload = gr.Image(label="Upload a smear", type="numpy", sources=["upload"], height=150)
-            with gr.Column(scale=2, min_width=340):
-                answer = gr.HTML()
-                threshold = gr.Slider(
-                    0.01, 0.99, value=round(getattr(clf, "threshold", 0.5), 2), step=0.01, label="Score needed to call a cell infected",
-                    info="Lower finds more infected cells but raises more false alarms",
+    state = gr.State(None)
+    gr.HTML(
+        '<h1 class="page-title">Counting infected cells in a blood smear</h1>'
+        '<p class="page-lead">The program finds every cell in a microscope photo and marks the ones that look '
+        "infected with malaria. Student project: not for diagnosing patients.</p>"
+    )
+    with gr.Row():
+        with gr.Column(scale=3, min_width=420):
+            result_img = gr.Image(label="Cells found", interactive=False)
+            gr.HTML('<p class="key"><b class="i"></b> Looks infected, numbered <b class="h"></b> Not infected</p>')
+            upload = gr.Image(label="Upload a smear", type="numpy", sources=["upload"], height=150)
+        with gr.Column(scale=2, min_width=340):
+            answer = gr.HTML()
+            threshold = gr.Slider(
+                0.01, 0.99, value=round(getattr(clf, "threshold", 0.5), 2), step=0.01, label="Score needed to call a cell infected",
+                info="Lower finds more infected cells but raises more false alarms",
+            )  # fmt: skip
+            if samples:
+                examples = gr.Gallery(
+                    [str(p) for p, _ in samples], label="Example smears", columns=3,
+                    height=340, allow_preview=False, object_fit="cover", interactive=False,
                 )  # fmt: skip
-                if samples:
-                    examples = gr.Gallery(
-                        [str(p) for p, _ in samples], label="Example smears", columns=3,
-                        height=340, allow_preview=False, object_fit="cover", interactive=False,
-                    )  # fmt: skip
-        gr.HTML('<h2 class="section">Cells that look infected</h2>')
-        cells = gr.HTML()
-        gr.HTML('<h2 class="section">How the program gets there</h2>')
-        steps = gr.Gallery(show_label=False, columns=4, height=660, object_fit="contain", interactive=False)
-        detector_img = gr.Image(label="YOLO detector", interactive=False, visible=det is not None)
+    gr.HTML('<h2 class="section">Cells that look infected</h2>')
+    cells = gr.HTML()
+    gr.HTML('<h2 class="section">How the program gets there</h2>')
+    steps = gr.Gallery(show_label=False, columns=4, height=660, object_fit="contain", interactive=False)
+    detector_img = gr.Image(label="YOLO detector", interactive=False, visible=det is not None)
 
-        views = [result_img, answer, cells]
-        everything = [state, *views, steps, detector_img]
-        upload.upload(on_upload, [upload, threshold], everything)
-        if samples:
-            examples.select(on_sample, threshold, everything)
-        threshold.release(show, [state, threshold], views)
-        page.load(on_load, threshold, everything)
-        # the palette is light; don't let the viewer's dark mode repaint half of it
-        page.load(None, None, None, js="() => document.body.classList.remove('dark')")
-    page.dsip_launch = {k: v for k, v in style.items() if k not in here}
-    return page
+    views = [result_img, answer, cells]
+    everything = [state, *views, steps, detector_img]
+    upload.upload(on_upload, [upload, threshold], everything)
+    if samples:
+        examples.select(on_sample, threshold, everything)
+    threshold.release(show, [state, threshold], views)
+    page.load(on_load, threshold, everything)
+
+
+SHARE_WARNING = (
+    "WARNING: --share creates a PUBLIC link: anyone who has it can use your demo. Only upload "
+    "images you are allowed to share, never real patient images. Press Ctrl+C when you're done."
+)
+
+
+def load_models(classical, detector=None, detector_config=None, samples=None):
+    """(classical model, detector or None, example smears, method name) for the demo."""
+    from dsip.classical import ClassicalModel
+
+    clf = ClassicalModel(classical)
+    det = None
+    if detector or detector_config:
+        from dsip.config import resolve_run
+        from dsip.predict import Predictor
+
+        run_dir, cfg = resolve_run(str(detector) if detector else None, str(detector_config) if detector_config else None)
+        det = Predictor(cfg, run_dir)
+    return clf, det, load_samples(samples), METHOD_NAMES.get(clf.kind, clf.kind)
 
 
 def smear_demo(
@@ -286,23 +314,10 @@ def smear_demo(
         import gradio  # noqa: F401
     except ImportError as e:
         raise ImportError('The demo needs gradio: pip install -e ".[demo]"') from e
-    from dsip.classical import ClassicalModel
-
     if share:
-        print(
-            "WARNING: --share creates a PUBLIC link: anyone who has it can use your demo. Only upload "
-            "images you are allowed to share, never real patient images. Press Ctrl+C when you're done."
-        )
-    clf = ClassicalModel(classical)
-    det = None
-    if detector or detector_config:
-        from dsip.config import resolve_run
-        from dsip.predict import Predictor
-
-        run_dir, cfg = resolve_run(str(detector) if detector else None, str(detector_config) if detector_config else None)
-        det = Predictor(cfg, run_dir)
-    examples = load_samples(samples)
-    page = build(clf, det, examples, note, METHOD_NAMES.get(clf.kind, clf.kind))
+        print(SHARE_WARNING)
+    clf, det, examples, method = load_models(classical, detector, detector_config, samples)
+    page = build(clf, det, examples, note, method)
     page.launch(
         share=share,
         server_name="127.0.0.1",

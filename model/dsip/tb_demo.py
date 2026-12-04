@@ -154,7 +154,7 @@ def heat_note(a: CxrAnalysis | None) -> str:
     else:
         text = (f"No single part changes the score much (largest drop {d:.2f}): the model's evidence is "
                 "spread over the image, or the score is low anyway.")  # fmt: skip
-    return f'<p class="page-lead">{text}</p>'
+    return f'<p class="tb-lead">{text}</p>'
 
 
 def _call(score: float, t: float) -> str:
@@ -189,7 +189,7 @@ def result_html(a: CxrAnalysis, t: float, classical_name: str = "", classical_t:
         "Is this a frontal chest X-ray?</p>"
     )
     return (
-        f'<div class="result {"tb" if tb else "ok"}"><p class="answer">{answer}</p>'
+        f'<div class="tb-result {"tb" if tb else "ok"}"><p class="answer">{answer}</p>'
         f"<p>TB score <strong>{a.score:.2f}</strong> (called TB from {t:.2f})</p>{verdict}{where}{warn}"
         '<table><thead><tr><th scope="col">Model</th><th scope="col">TB score</th><th scope="col">Call</th></tr></thead>'
         f"<tbody>{body}</tbody></table>"
@@ -201,7 +201,7 @@ def result_html(a: CxrAnalysis, t: float, classical_name: str = "", classical_t:
 def quality_html(report: dict | None) -> str:
     """How the model did on held-out X-rays, per hospital (from source_report.json)."""
     if not report:
-        return '<p class="page-lead">No test report for this run (run `dsip tb-report` on it).</p>'
+        return '<p class="tb-lead">No test report for this run (run `dsip tb-report` on it).</p>'
     by = report.get("by_source", {})
     t = report.get("threshold", 0.5)
     rows = []
@@ -214,12 +214,12 @@ def quality_html(report: dict | None) -> str:
                 f'<td>{e["sensitivity"]:.0%}</td><td>{e["specificity"]:.0%}</td></tr>'
             )  # fmt: skip
     if not rows:
-        return '<p class="page-lead">The test report has no per-hospital rows.</p>'
+        return '<p class="tb-lead">The test report has no per-hospital rows.</p>'
     return (
-        '<div class="quality"><table><thead><tr><th scope="col">Test X-rays from</th><th scope="col">X-rays</th>'
+        '<div class="tb-quality"><table><thead><tr><th scope="col">Test X-rays from</th><th scope="col">X-rays</th>'
         '<th scope="col">With TB</th><th scope="col">AUC</th><th scope="col">TB found</th><th scope="col">Normal cleared</th>'
         f'</tr></thead><tbody>{"".join(rows)}</tbody></table>'
-        f'<p class="page-lead">At a cut-off of {t:.2f}. AUC: 0.5 = guessing, 1.0 = perfect. The Montgomery row is the honest '
+        f'<p class="tb-lead">At a cut-off of {t:.2f}. AUC: 0.5 = guessing, 1.0 = perfect. The Montgomery row is the honest '
         "one: the Shenzhen X-rays still carry traces of how their files were made, which can inflate that row. "
         "On the Kaggle TB database, where such traces are strong, the same kind of model scores 0.99 and means little.</p></div>"
     )
@@ -252,33 +252,47 @@ CSS = """
 @import url('https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap');
 .gradio-container, .gradio-container button, .gradio-container input {
   font-family: 'Atkinson Hyperlegible', Verdana, sans-serif !important; }
-.gradio-container { --ink: #14202e; --film: #1f3a5a; --paper: #e6edf5; --crimson: #c81046; --teal: #2f7f79;
-  --block-info-text-color: var(--ink); --body-text-color-subdued: var(--ink); background: #eef1f5 !important; color: var(--ink); max-width: 1480px !important; }
-.page-title { font-size: 2.1rem; line-height: 1.15; font-weight: 700; margin: .4rem 0 .3rem; color: var(--film); }
-.page-lead { font-size: 1.05rem; color: var(--ink); max-width: 75ch; margin: .3rem 0 0; }
-.result { background: var(--paper); border-left: 8px solid var(--teal); padding: 1.1rem 1.3rem; color: var(--ink); }
-.result.tb { border-left-color: var(--crimson); }
-.result p { margin: 0 0 .7rem; font-size: 1.1rem; color: var(--ink); }
-.result .answer { font-size: 1.9rem; line-height: 1.15; font-weight: 700; }
-.result .right { font-weight: 700; color: var(--teal); } .result .wrong { font-weight: 700; color: var(--crimson); }
-.result .warn { background: #fff4d6; padding: .5rem .7rem; }
-.result table, .quality table { width: 100%; border: 0 !important; border-collapse: collapse; font-size: 1rem; font-variant-numeric: tabular-nums; }
-.result thead, .result tbody, .result tr, .quality thead, .quality tbody, .quality tr { border: 0 !important; }
-.result th, .result td, .quality th, .quality td { padding: .4rem .3rem !important; border: 0 !important; border-bottom: 1px solid #b9c6d6 !important;
+.gradio-container { background: #eef1f5 !important; max-width: 1480px !important; }
+.tb-page { --ink: #14202e; --film: #1f3a5a; --paper: #e6edf5; --crimson: #c81046; --teal: #2f7f79;
+  --block-info-text-color: var(--ink); --body-text-color-subdued: var(--ink); color: var(--ink); }
+.tb-title { font-size: 2.1rem; line-height: 1.15; font-weight: 700; margin: .4rem 0 .3rem; color: var(--film); }
+.tb-lead { font-size: 1.05rem; color: var(--ink); max-width: 75ch; margin: .3rem 0 0; }
+.tb-result { background: var(--paper); border-left: 8px solid var(--teal); padding: 1.1rem 1.3rem; color: var(--ink); }
+.tb-result.tb { border-left-color: var(--crimson); }
+.tb-result p { margin: 0 0 .7rem; font-size: 1.1rem; color: var(--ink); }
+.tb-result .answer { font-size: 1.9rem; line-height: 1.15; font-weight: 700; }
+.tb-result .right { font-weight: 700; color: var(--teal); } .tb-result .wrong { font-weight: 700; color: var(--crimson); }
+.tb-result .warn { background: #fff4d6; padding: .5rem .7rem; }
+.tb-result table, .tb-quality table { width: 100%; border: 0 !important; border-collapse: collapse; font-size: 1rem; font-variant-numeric: tabular-nums; }
+.tb-result thead, .tb-result tbody, .tb-result tr, .tb-quality thead, .tb-quality tbody, .tb-quality tr { border: 0 !important; }
+.tb-result th, .tb-result td, .tb-quality th, .tb-quality td { padding: .4rem .3rem !important; border: 0 !important; border-bottom: 1px solid #b9c6d6 !important;
   text-align: right !important; color: var(--ink) !important; background: none !important; }
-.result th:first-child, .quality th:first-child { text-align: left !important; }
-.result thead th, .result tbody th, .quality thead th, .quality tbody th { font-weight: 400; }
-.result .truth th, .result .truth td { font-weight: 700; }
-.result .note { margin: .9rem 0 0; font-size: 1rem; }
-.gradio-container span, .gradio-container .info, .gradio-container .wrap { color: var(--ink) !important; }
+.tb-result th:first-child, .tb-quality th:first-child { text-align: left !important; }
+.tb-result thead th, .tb-result tbody th, .tb-quality thead th, .tb-quality tbody th { font-weight: 400; }
+.tb-result .truth th, .tb-result .truth td { font-weight: 700; }
+.tb-result .note { margin: .9rem 0 0; font-size: 1rem; }
+.tb-page span, .tb-page .info, .tb-page .wrap { color: var(--ink) !important; }
 footer, button[aria-label="Share"] { display: none !important; }
-@media (max-width: 600px) { .result { padding: .9rem .8rem; } .result table, .quality table { font-size: .88rem; } .page-title { font-size: 1.6rem; } }
-.section { font-size: 1.35rem; font-weight: 700; color: var(--film); margin: 1.2rem 0 .1rem; }
+@media (max-width: 600px) { .tb-result { padding: .9rem .8rem; } .tb-result table, .tb-quality table { font-size: .88rem; } .tb-title { font-size: 1.6rem; } }
+.tb-section { font-size: 1.35rem; font-weight: 700; color: var(--film); margin: 1.2rem 0 .1rem; }
 """
 
 
 def build(pred, clf=None, samples=None, report: dict | None = None, note: str = "", classical_name: str = "", explain: bool = True):
     """The Gradio page (not launched)."""
+    import gradio as gr
+
+    style = {"css": CSS, "theme": gr.themes.Base(primary_hue="blue", radius_size="none")}
+    here = {k: v for k, v in style.items() if k in inspect.signature(gr.Blocks.__init__).parameters}
+    with gr.Blocks(title="Tuberculosis X-ray reader", **here) as page:
+        contents(page, pred, clf, samples, report, note, classical_name, explain)
+        page.load(None, None, None, js="() => document.body.classList.remove('dark')")
+    page.dsip_launch = {k: v for k, v in style.items() if k not in here}
+    return page
+
+
+def contents(page, pred, clf=None, samples=None, report: dict | None = None, note: str = "", classical_name: str = "", explain: bool = True) -> None:
+    """Add the demo's components and events to ``page`` (a gr.Blocks being built, e.g. inside a tab)."""
     import gradio as gr
 
     samples = samples or []
@@ -295,7 +309,7 @@ def build(pred, clf=None, samples=None, report: dict | None = None, note: str = 
 
     def show(a: CxrAnalysis | None, t: float):
         if a is None:
-            return '<div class="result"><p>Choose an example or upload a chest X-ray to start.</p></div>'
+            return '<div class="tb-result"><p>Choose an example or upload a chest X-ray to start.</p></div>'
         return result_html(a, t, classical_name, classical_t, note)
 
     def open_analysis(a: CxrAnalysis | None, t: float):
@@ -314,13 +328,11 @@ def build(pred, clf=None, samples=None, report: dict | None = None, note: str = 
     def on_load(t):
         return open_analysis(sample(0) if samples else None, t)
 
-    style = {"css": CSS, "theme": gr.themes.Base(primary_hue="blue", radius_size="none")}
-    here = {k: v for k, v in style.items() if k in inspect.signature(gr.Blocks.__init__).parameters}
-    with gr.Blocks(title="Tuberculosis X-ray reader", **here) as page:
+    with gr.Column(elem_classes="tb-page"):
         state = gr.State(None)
         gr.HTML(
-            '<h1 class="page-title">Looking for tuberculosis in a chest X-ray</h1>'
-            '<p class="page-lead">The program finds the lungs, prepares the image the way the model was trained, and '
+            '<h1 class="tb-title">Looking for tuberculosis in a chest X-ray</h1>'
+            '<p class="tb-lead">The program finds the lungs, prepares the image the way the model was trained, and '
             "gives a TB score. Student project: not for diagnosing patients.</p>"
         )
         with gr.Row():
@@ -338,13 +350,13 @@ def build(pred, clf=None, samples=None, report: dict | None = None, note: str = 
                         [str(p) for p, _, _ in samples], label="Example X-rays", columns=3,
                         height=340, allow_preview=False, object_fit="cover", interactive=False,
                     )  # fmt: skip
-        gr.HTML('<h2 class="section">Where the score comes from</h2>'
-                '<p class="page-lead">Brighter = the TB score drops more when that part of the image is hidden.</p>')  # fmt: skip
+        gr.HTML('<h2 class="tb-section">Where the score comes from</h2>'
+                '<p class="tb-lead">Brighter = the TB score drops more when that part of the image is hidden.</p>')  # fmt: skip
         heat = gr.Image(show_label=False, interactive=False, height=420, visible=explain)
         heat_text = gr.HTML()
-        gr.HTML('<h2 class="section">How the program gets there</h2>')
+        gr.HTML('<h2 class="tb-section">How the program gets there</h2>')
         steps = gr.Gallery(show_label=False, columns=5, height=360, object_fit="contain", interactive=False)
-        gr.HTML('<h2 class="section">How good is this model?</h2>')
+        gr.HTML('<h2 class="tb-section">How good is this model?</h2>')
         gr.HTML(quality_html(report))
 
         everything = [state, xray, answer, heat, heat_text, steps]
@@ -353,9 +365,27 @@ def build(pred, clf=None, samples=None, report: dict | None = None, note: str = 
             examples.select(on_sample, threshold, everything)
         threshold.release(show, [state, threshold], answer)
         page.load(on_load, threshold, everything)
-        page.load(None, None, None, js="() => document.body.classList.remove('dark')")
-    page.dsip_launch = {k: v for k, v in style.items() if k not in here}
-    return page
+
+
+def load_models(run=None, config=None, classical=None, samples=None):
+    """(YOLO predictor, classical model or None, example X-rays, test report, classical name) for the demo."""
+    from dsip.config import resolve_run
+    from dsip.predict import Predictor
+
+    run_dir, cfg = resolve_run(str(run) if run else None, str(config) if config else None)
+    if cfg.task != "classify":
+        raise ValueError(f"{run_dir} is a {cfg.task} run; the TB demo needs a classifier (e.g. configs/tb_nlm.yaml)")
+    pred = Predictor(cfg, run_dir)
+    clf, name = None, ""
+    if classical:
+        from dsip.classical import ClassicalModel
+        from dsip.smear_demo import METHOD_NAMES
+
+        clf = ClassicalModel(classical)
+        if clf.cfg.preprocess != cfg.preprocess:
+            print("NOTE: the classical model was trained with different preprocessing than the YOLO run")
+        name = METHOD_NAMES.get(clf.kind, clf.kind)
+    return pred, clf, load_samples(samples), load_report(run_dir), name
 
 
 def tb_demo(
@@ -372,29 +402,12 @@ def tb_demo(
         import gradio  # noqa: F401
     except ImportError as e:
         raise ImportError('The demo needs gradio: pip install -e ".[demo]"') from e
-    from dsip.config import resolve_run
-    from dsip.predict import Predictor
+    from dsip.smear_demo import SHARE_WARNING
 
     if share:
-        print(
-            "WARNING: --share creates a PUBLIC link: anyone who has it can use your demo. Only upload "
-            "images you are allowed to share, never real patient images. Press Ctrl+C when you're done."
-        )
-    run_dir, cfg = resolve_run(str(run) if run else None, str(config) if config else None)
-    if cfg.task != "classify":
-        raise ValueError(f"{run_dir} is a {cfg.task} run; the TB demo needs a classifier (e.g. configs/tb_nlm.yaml)")
-    pred = Predictor(cfg, run_dir)
-    clf, name = None, ""
-    if classical:
-        from dsip.classical import ClassicalModel
-        from dsip.smear_demo import METHOD_NAMES
-
-        clf = ClassicalModel(classical)
-        if clf.cfg.preprocess != cfg.preprocess:
-            print("NOTE: the classical model was trained with different preprocessing than the YOLO run")
-        name = METHOD_NAMES.get(clf.kind, clf.kind)
-    examples = load_samples(samples)
-    page = build(pred, clf, examples, load_report(run_dir), note, name, explain)
+        print(SHARE_WARNING)
+    pred, clf, examples, report, name = load_models(run, config, classical, samples)
+    page = build(pred, clf, examples, report, note, name, explain)
     page.launch(
         share=share,
         server_name="127.0.0.1",

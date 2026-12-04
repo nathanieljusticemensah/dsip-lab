@@ -546,6 +546,10 @@ dsip trace-test data/prepared/tb_nlm --strict --require montgomery  # can the la
 dsip tb-report runs/tb_nlm/<run>                # test metrics per hospital (montgomery = external)
 dsip tb-demo --run runs/tb_nlm/yolo --classical runs/tb_nlm/classical_rf_... --samples data/demo_cxr
                                                 # web demo: TB score, lung crop, where the score comes from
+
+# both projects on one page, a tab each (leave out a project's options to drop its tab)
+dsip lab-demo --malaria-classical runs/malaria_bbbc041_cells_norm/classical_rf_... --malaria-samples data/demo_smears \
+              --tb-run runs/tb_nlm/yolo --tb-classical runs/tb_nlm/classical_rf_... --tb-samples data/demo_cxr
 ```
 
 Add `--run runs/<name>/<date-time>` to `evaluate`, `predict`, `export` or `demo` to use a specific run instead of the latest one.
