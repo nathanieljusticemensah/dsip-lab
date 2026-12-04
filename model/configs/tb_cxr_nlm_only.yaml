@@ -1,0 +1,50 @@
+# Tuberculosis, NLM images ONLY (Montgomery + Shenzhen: both classes from the same hospitals).
+# The shortcut experiment: compare a model trained on all sources (tb_cxr.yaml) with one trained
+# here, on the SAME nlm test images (the split is per source, so they are identical).
+# If the all-sources model is not better on nlm despite 5x more data, the extra data mostly
+# taught it the source, not TB.
+#   dsip prepare -c configs/tb_cxr_nlm_only.yaml   (after dsip convert-tb, see tb_cxr.yaml)
+#   dsip classical / dsip train -c configs/tb_cxr_nlm_only.yaml
+#   dsip tb-report runs/tb_cxr_nlm_only/<run>
+#
+name: tb_cxr_nlm_only
+task: classify
+
+data:
+  source: data/raw/tb_clean
+  stratify_level: 1      # same per-source split as tb_cxr.yaml, so the nlm test images are identical
+  exclude: ["rsna/*", "belarus/*"]   # keep only the source that has both classes
+  split: {val: 0.15, test: 0.15}
+  # No over/undersampling. Oversampling TB would mostly copy NLM TB images (rsna has no TB),
+  # so training nlm images would become ~83% TB and the model would learn "looks like NLM = TB".
+  # The 5:1 imbalance is handled by the ROC/AUC and the score cut-off instead.
+  balance: none
+  max_per_class: null
+
+positive_class: tuberculosis
+
+classical:
+  features: cxr          # lung-field segmentation + intensity / zone / texture / Fourier features
+
+# Done once by `prepare`, so the GPU's data loader only reads small, ready images.
+preprocess:
+  - grayscale            # belt and braces: convert-tb already removed the tint
+  - clahe: {clip_limit: 2.0, tile_grid: 8}
+  - resize: {size: 256}
+
+model: yolo11s-cls.pt
+
+train:
+  imgsz: 256
+  epochs: 40
+  patience: 8            # stop when validation accuracy hasn't improved for 8 epochs
+  max_minutes: 10        # hard ceiling on training time (see dsip/train.py)
+  batch: 64
+  workers: 4             # Kaggle has 4 CPU cores
+  cache: ram             # ~3,000 small images: decode once, not every epoch
+  amp: true              # mixed precision: about 2x faster on a T4
+  fliplr: 0.0            # no mirror images: the heart is on the left in every real X-ray
+  hsv_h: 0.0             # greyscale images: colour augmentation does nothing useful
+  hsv_s: 0.0
+  hsv_v: 0.3
+  erasing: 0.2

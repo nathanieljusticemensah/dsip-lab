@@ -19,11 +19,23 @@ from pathlib import Path
 import numpy as np
 
 from dsip.config import RUN_CONFIG_NAME, Config, load_config
-from dsip.features import FEATURE_NAMES, extract
 from dsip.preprocess import IMAGE_EXTENSIONS, load_image
 
 MODELS = ("svm", "rf")
-FEATURE_CACHE_VERSION = 1
+FEATURE_CACHE_VERSION = 2
+FEATURE_SETS = ("cell", "cxr")
+
+
+def feature_set(name: str = "cell"):
+    """(extract function, feature names) of a feature set: ``cell`` (single blood cells,
+    dsip.features) or ``cxr`` (chest X-rays, dsip.cxr). Chosen with ``classical.features``."""
+    if name == "cell":
+        from dsip.features import FEATURE_NAMES, extract
+    elif name == "cxr":
+        from dsip.cxr import FEATURE_NAMES, extract
+    else:
+        raise ValueError(f"classical.features must be one of {FEATURE_SETS}, got '{name}'")
+    return extract, FEATURE_NAMES
 
 
 def _split_files(cfg: Config, split: str, names: list[str]) -> tuple[list[Path], np.ndarray]:
@@ -37,14 +49,15 @@ def _split_files(cfg: Config, split: str, names: list[str]) -> tuple[list[Path],
     return files, np.array(labels, dtype=int)
 
 
-def _features(files: list[Path], cache: Path, workers: int) -> np.ndarray:
+def _features(files: list[Path], cache: Path, workers: int, fset: str = "cell") -> np.ndarray:
     """Feature matrix for a list of images, cached next to the prepared dataset."""
     from concurrent.futures import ThreadPoolExecutor
 
+    extract, names = feature_set(fset)
     keys = np.array([str(f) for f in files])
     if cache.exists():
         z = np.load(cache, allow_pickle=False)
-        if int(z["version"]) == FEATURE_CACHE_VERSION and np.array_equal(z["files"], keys):
+        if int(z["version"]) == FEATURE_CACHE_VERSION and str(z["fset"]) == fset and np.array_equal(z["files"], keys):
             return z["X"]
     t = time.time()
     with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -53,8 +66,8 @@ def _features(files: list[Path], cache: Path, workers: int) -> np.ndarray:
             rows.append(row)
             if i % 5000 == 0:
                 print(f"  features: {i}/{len(files)}", flush=True)
-    X = np.stack(rows) if rows else np.zeros((0, len(FEATURE_NAMES)), np.float32)
-    np.savez(cache, X=X, files=keys, version=FEATURE_CACHE_VERSION)
+    X = np.stack(rows) if rows else np.zeros((0, len(names)), np.float32)
+    np.savez(cache, X=X, files=keys, version=FEATURE_CACHE_VERSION, fset=fset)
     print(f"  {len(files)} images -> {X.shape[1]} features each ({time.time() - t:.0f}s)")
     return X
 
@@ -66,10 +79,11 @@ def _jitter_features(files: list[Path], cache: Path, workers: int, copies: int, 
 
     from dsip.stain import colour_jitter
 
+    extract, names = feature_set("cell")
     keys = np.array([str(f) for f in files])
     if cache.exists():
         z = np.load(cache, allow_pickle=False)
-        if int(z["version"]) == FEATURE_CACHE_VERSION and np.array_equal(z["files"], keys) and int(z["seed"]) == seed:
+        if int(z["version"]) == FEATURE_CACHE_VERSION and np.array_equal(z["files"], keys) and int(z["seed"]) == seed and ("fset" in z and str(z["fset"]) == "cell"):
             return z["X"]
     t = time.time()
 
@@ -81,8 +95,8 @@ def _jitter_features(files: list[Path], cache: Path, workers: int, copies: int, 
     jobs = [(c, i) for c in range(copies) for i in range(len(files))]
     with ThreadPoolExecutor(max_workers=workers) as pool:
         rows = list(pool.map(one, jobs))
-    X = np.stack(rows) if rows else np.zeros((0, len(FEATURE_NAMES)), np.float32)
-    np.savez(cache, X=X, files=keys, seed=seed, version=FEATURE_CACHE_VERSION)
+    X = np.stack(rows) if rows else np.zeros((0, len(names)), np.float32)
+    np.savez(cache, X=X, files=keys, seed=seed, version=FEATURE_CACHE_VERSION, fset="cell")
     print(f"  {copies} colour-jittered copies of {len(files)} images ({time.time() - t:.0f}s)")
     return X
 
@@ -157,7 +171,7 @@ def best_threshold(y: np.ndarray, scores: np.ndarray) -> float:
     return float(thresholds[int(np.argmax(f1[:-1]))])
 
 
-def _plot_importance(model, out: Path, X: np.ndarray, y: np.ndarray, names: list[str]) -> list[str]:
+def _plot_importance(model, out: Path, X: np.ndarray, y: np.ndarray, names: list[str], feature_names: list[str]) -> list[str]:
     import matplotlib
 
     matplotlib.use("Agg")
@@ -167,7 +181,7 @@ def _plot_importance(model, out: Path, X: np.ndarray, y: np.ndarray, names: list
     order = np.argsort(imp)[::-1]
     top = order[:15]
     fig, ax = plt.subplots(figsize=(6, 5))
-    ax.barh([FEATURE_NAMES[i] for i in top][::-1], imp[top][::-1])
+    ax.barh([feature_names[i] for i in top][::-1], imp[top][::-1])
     ax.set_xlabel("Importance (mean decrease in impurity)")
     ax.set_title("Random Forest: most useful features")
     fig.tight_layout()
@@ -179,12 +193,12 @@ def _plot_importance(model, out: Path, X: np.ndarray, y: np.ndarray, names: list
     for ax, f in zip(axes.ravel(), six):
         ax.boxplot([X[y == k, f] for k in range(len(names))], showfliers=False)
         ax.set_xticks(range(1, len(names) + 1), names)
-        ax.set_title(FEATURE_NAMES[f], fontsize=10)
+        ax.set_title(feature_names[f], fontsize=10)
     fig.suptitle("Top features by class (test split)")
     fig.tight_layout()
     fig.savefig(out / "feature_distributions.png", dpi=150)
     plt.close(fig)
-    return [FEATURE_NAMES[i] for i in order]
+    return [feature_names[i] for i in order]
 
 
 def train_classical(
@@ -212,15 +226,19 @@ def train_classical(
         raise FileNotFoundError(f"{train_dir} not found. Run `dsip prepare -c <config>` first.")
     names = sorted(p.name for p in train_dir.iterdir() if p.is_dir())
 
-    print("Extracting features (cached after the first run)")
+    fset = str(cfg.classical.get("features", "cell"))
+    _, feature_names = feature_set(fset)
+    print(f"Extracting '{fset}' features (cached after the first run)")
     data = {}
     for split in ("train", "val", "test"):
         files, y = _split_files(cfg, split, names)
-        X = _features(files, cfg.output / f"features_{split}.npz", workers) if files else np.zeros((0, len(FEATURE_NAMES)))
+        X = _features(files, cfg.output / f"features_{split}.npz", workers, fset) if files else np.zeros((0, len(feature_names)))
         data[split] = (files, X, y)
         print(f"  {split}: {len(files)} images")
     files_tr, X, y = data["train"]
     copies = int(cfg.classical.get("colour_augment", 0) or 0)
+    if copies and fset != "cell":
+        raise ValueError("classical.colour_augment is for stained blood-cell images (features: cell)")
     if copies and len(X):
         Xj = _jitter_features(files_tr, cfg.output / f"features_train_jitter{copies}.npz", workers, copies, cfg.seed)
         X, y = np.concatenate([X, Xj]), np.concatenate([y] + [y] * copies)
@@ -263,7 +281,8 @@ def train_classical(
                 "model": model,
                 "kind": kind,
                 "names": names,
-                "feature_names": FEATURE_NAMES,
+                "feature_names": feature_names,
+                "feature_set": fset,
                 "params": params,
                 "threshold": cutoff,
             },
@@ -274,7 +293,8 @@ def train_classical(
         per_image_ms = 1000 * (time.time() - t) / max(1, len(Xt))
         extra = {
             "method": f"classical_{kind}",
-            "n_features": len(FEATURE_NAMES),
+            "n_features": len(feature_names),
+            "feature_set": fset,
             "params": {k: v for k, v in params.items()},
             "n_train": len(X),
             "colour_augment": copies,
@@ -287,7 +307,7 @@ def train_classical(
             files_te, yt, probs, names, run_dir / "eval_test", "test", cfg.positive_class, cutoff, target_sensitivity, extra
         )
         if kind == "rf":
-            ranking = _plot_importance(model, run_dir / "eval_test", Xt, yt, names)
+            ranking = _plot_importance(model, run_dir / "eval_test", Xt, yt, names, feature_names)
             (run_dir / "eval_test" / "feature_ranking.json").write_text(json.dumps(ranking, indent=2), encoding="utf-8")
         run_dirs.append(run_dir)
     print("\nCompare with the YOLO runs: dsip compare")
@@ -307,6 +327,7 @@ class ClassicalModel:
         self.names: list[str] = bundle["names"]
         self.kind: str = bundle["kind"]
         self.threshold: float = bundle.get("threshold", 0.5)  # older models have none
+        self.extract, _ = feature_set(bundle.get("feature_set", "cell"))  # older models: cell
         self.cfg = load_config(run_dir / RUN_CONFIG_NAME)
         self.pipeline = self.cfg.pipeline
         # trained on crops cut from colour-normalised smears: normalise new smears the same way
@@ -331,5 +352,5 @@ class ClassicalModel:
         if not crops:
             return np.zeros(0)
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            X = np.stack(list(pool.map(lambda c: extract(self.pipeline(c)), crops)))
+            X = np.stack(list(pool.map(lambda c: self.extract(self.pipeline(c)), crops)))
         return _scores(self.model, X, len(self.names))[:, self.pos]

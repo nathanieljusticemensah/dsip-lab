@@ -1,0 +1,228 @@
+"""Tuberculosis chest X-rays: cleaning (dsip.tb), stratified splits, X-ray features (dsip.cxr),
+the per-source report and the training time budget."""
+
+from __future__ import annotations
+
+import csv
+import json
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pytest
+
+from dsip.config import from_dict
+from dsip.cxr import FEATURE_NAMES, SIZE, extract, lung_mask
+
+URLS = {
+    "rsna": "https://www.kaggle.com/c/rsna-pneumonia-detection-challenge/data",
+    "nlm": "https://www.ncbi.nlm.nih.gov/pmc/articles/PMC4256233/",
+    "belarus": "http://tuberculosis.by/",
+}
+
+
+def _cxr(seed: int, tb: bool, size: int = 256) -> np.ndarray:
+    """Synthetic chest X-ray: bright body, two dark lungs, dark air at the sides. TB adds
+    bright patches in the upper lungs."""
+    rng = np.random.default_rng(seed)
+    img = np.full((size, size), int(rng.integers(10, 50)), np.uint8)  # air outside the body
+    dx, dy = (int(v) for v in rng.integers(-size // 20, size // 20, 2))
+    body = int(rng.integers(160, 210))
+    cv2.ellipse(img, (size // 2 + dx, size // 2 + dy), (int(size * rng.uniform(0.42, 0.48)), int(size * 0.55)), 0, 0, 360, body, -1)
+    for side in (0.3, 0.7):
+        cx = int(size * side) + dx + int(rng.integers(-6, 6))
+        cy = int(size * 0.47) + dy
+        axes = (int(size * rng.uniform(0.1, 0.15)), int(size * rng.uniform(0.22, 0.3)))
+        cv2.ellipse(img, (cx, cy), axes, float(rng.uniform(-12, 12)), 0, 360, int(rng.integers(40, 90)), -1)
+        if tb:
+            for _ in range(4):
+                x = cx + int(rng.integers(-size * 0.07, size * 0.07))
+                y = cy - axes[1] // 2 + int(rng.integers(0, size * 0.08))
+                cv2.circle(img, (x, y), int(rng.integers(4, 9)), 150, -1)
+    # uneven exposure, different in every image
+    yy, xx = np.mgrid[:size, :size] / size
+    grad = rng.uniform(-25, 25) * (xx - 0.5) + rng.uniform(-25, 25) * (yy - 0.5)
+    noise = rng.normal(0, 6, img.shape)
+    return np.clip(img.astype(np.float32) + grad + noise, 0, 255).astype(np.uint8)
+
+
+def _fake_tb_database(root: Path, per_group: int = 12) -> None:
+    from openpyxl import Workbook
+
+    groups = {"Normal": [("rsna", per_group * 3), ("nlm", per_group)], "Tuberculosis": [("nlm", per_group), ("belarus", per_group)]}
+    for folder, parts in groups.items():
+        (root / folder).mkdir(parents=True)
+        wb = Workbook()
+        ws = wb.active
+        ws.append(["FILE NAME", "FORMAT", "SIZE", "URL"])
+        k = 0
+        for source, n in parts:
+            for _ in range(n):
+                k += 1
+                g = _cxr(1000 * len(folder) + k, folder == "Tuberculosis")
+                img = cv2.cvtColor(g, cv2.COLOR_GRAY2BGR)
+                if folder == "Tuberculosis" and source == "nlm":
+                    img[..., 2] = np.clip(img[..., 2].astype(int) + 12, 0, 255)  # the tint shortcut
+                cv2.imwrite(str(root / folder / f"{folder}-{k}.png"), img)
+                ws.append([f"{folder}-{k}", "PNG", "512*512", URLS[source]])
+        # an exact copy, saved as a different file: must be dropped
+        if folder == "Tuberculosis":
+            k += 1
+            cv2.imwrite(str(root / folder / f"{folder}-{k}.png"), cv2.imread(str(root / folder / f"{folder}-1.png")))
+            ws.append([f"{folder}-{k}", "PNG", "512*512", URLS["nlm"]])
+        wb.save(root / f"{folder}.metadata.xlsx")
+
+
+# ------------------------------------------------------------------ X-ray features
+
+
+def test_lung_mask_finds_both_lungs():
+    m, ok = lung_mask(_cxr(0, tb=False))
+    assert ok
+    n = cv2.connectedComponents(m.astype(np.uint8))[0] - 1
+    assert n == 2 and 0.08 < m.mean() < 0.4
+    assert not m[:, :10].any() and not m[:, -10:].any()  # not the air outside the body
+
+
+def test_lung_mask_falls_back_on_a_blank_image():
+    m, ok = lung_mask(np.full((SIZE, SIZE), 128, np.uint8))
+    assert not ok and m.any()
+
+
+def test_cxr_features_shape_and_tb_signal():
+    v_n = np.stack([extract(_cxr(s, tb=False)) for s in range(6)])
+    v_t = np.stack([extract(_cxr(s, tb=True)) for s in range(6)])
+    assert v_n.shape == (6, len(FEATURE_NAMES)) and np.isfinite(v_n).all()
+    up = FEATURE_NAMES.index("zone_upper_minus_lower")
+    assert v_t[:, up].mean() > v_n[:, up].mean()  # bright upper-lobe patches
+    # colour input gives the same features as grey: no tint shortcut through the features
+    g = _cxr(3, tb=True)
+    tinted = cv2.cvtColor(g, cv2.COLOR_GRAY2BGR)
+    assert np.allclose(extract(g), extract(cv2.cvtColor(cv2.cvtColor(tinted, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR)))
+
+
+# ------------------------------------------------------------------ convert-tb
+
+
+def test_convert_tb_greyscale_dedupes_and_sorts_by_source(tmp_path):
+    from dsip.tb import convert
+
+    _fake_tb_database(tmp_path / "db")
+    s = convert(tmp_path / "db", tmp_path / "clean")
+    assert s["kept"] == {"belarus/tuberculosis": 12, "nlm/normal": 12, "nlm/tuberculosis": 12, "rsna/normal": 36}
+    assert s["dropped_duplicates"] == 1
+    img = cv2.imread(str(next((tmp_path / "clean" / "nlm" / "tuberculosis").iterdir())), cv2.IMREAD_UNCHANGED)
+    assert img.ndim == 2  # one channel: the tint is gone
+    rows = list(csv.DictReader(open(tmp_path / "clean" / "sources.csv")))
+    assert sum(r["status"] == "kept" for r in rows) == 72
+    with pytest.raises(FileExistsError):
+        convert(tmp_path / "db", tmp_path / "clean")
+    with pytest.raises(ValueError):
+        convert(tmp_path / "db", tmp_path / "db" / "clean")  # never write inside the download
+
+
+def test_duplicate_groups_with_a_label_conflict_are_dropped(tmp_path):
+    from dsip.tb import duplicate_groups
+
+    a, b = _cxr(1, False), _cxr(2, True)
+    groups = duplicate_groups([a, b, a.copy(), np.clip(b.astype(int) + 1, 0, 255).astype(np.uint8)])
+    assert groups == [0, 1, 0, 1]
+
+
+# ------------------------------------------------------------------ stratified split
+
+
+def _prepare(tmp_path, name, **data):
+    from dsip.prepare import prepare
+
+    cfg = from_dict(
+        {
+            "name": name,
+            "data": {"source": str(tmp_path / "clean"), "stratify_level": 1, "split": {"val": 0.25, "test": 0.25}, **data},
+            "positive_class": "tuberculosis",
+            "classical": {"features": "cxr"},
+            "preprocess": [{"grayscale": {}}, {"resize": {"size": 128}}],
+        }
+    )
+    prepare(cfg, workers=2)
+    return cfg
+
+
+def _nlm_split(cfg) -> dict[str, set[str]]:
+    out: dict[str, set[str]] = {}
+    for r in csv.DictReader(open(cfg.output / "manifest.csv")):
+        if "/nlm/" in r["source"]:
+            out.setdefault(r["split"], set()).add(r["source"])
+    return out
+
+
+def test_stratified_split_is_per_source_and_independent_of_other_sources(tmp_path, monkeypatch):
+    from dsip.tb import convert
+
+    monkeypatch.chdir(tmp_path)
+    _fake_tb_database(tmp_path / "db")
+    convert(tmp_path / "db", tmp_path / "clean")
+    full = _prepare(tmp_path, "tb_all")
+    nlm_only = _prepare(tmp_path, "tb_nlm", exclude=["rsna/*", "belarus/*"])
+    rows = list(csv.DictReader(open(full.output / "manifest.csv")))
+    for source in ("rsna", "nlm", "belarus"):
+        test = [r for r in rows if f"/{source}/" in r["source"] and r["split"] == "test"]
+        assert test, source  # every source is represented in test
+    assert _nlm_split(full) == _nlm_split(nlm_only)
+
+
+def test_stratify_level_cannot_be_combined_with_groups():
+    with pytest.raises(ValueError):
+        from_dict({"name": "x", "data": {"stratify_level": 1, "group_level": 1}})
+    with pytest.raises(ValueError):
+        from_dict({"name": "x", "classical": {"features": "fourier"}})
+
+
+def test_classical_cxr_and_source_report(tmp_path, monkeypatch):
+    from dsip.classical import ClassicalModel, train_classical
+    from dsip.tb import convert, source_report
+
+    monkeypatch.chdir(tmp_path)
+    _fake_tb_database(tmp_path / "db")
+    convert(tmp_path / "db", tmp_path / "clean")
+    cfg = _prepare(tmp_path, "tb_all")
+    (rd,) = train_classical(cfg, models=("rf",), workers=2)
+    m = json.loads((rd / "eval_test" / "metrics.json").read_text())
+    assert m["feature_set"] == "cxr" and m["n_features"] == len(FEATURE_NAMES)
+    assert ClassicalModel(rd).extract is extract
+
+    rep = source_report(rd)
+    by = rep["by_source"]
+    assert set(by) == {"all", "nlm", "rsna", "belarus"}
+    assert by["all"]["n"] == sum(by[s]["n"] for s in ("nlm", "rsna", "belarus"))
+    assert by["rsna"]["roc_auc"] is None and by["rsna"]["n_positive"] == 0  # one class only
+    assert by["nlm"]["roc_auc"] is not None
+    assert (rd / "eval_test" / "source_report.json").exists()
+
+
+# ------------------------------------------------------------------ time budget
+
+
+def test_time_budget_stops_training_and_time_option_is_refused(monkeypatch):
+    from dsip import train as train_mod
+
+    class FakeModel:
+        def add_callback(self, event, fn):
+            self.event, self.fn = event, fn
+
+    class FakeTrainer:
+        stop, epoch = False, 3
+
+    clock = iter([0.0, 30.0, 700.0])
+    monkeypatch.setattr(train_mod.time, "time", lambda: next(clock))
+    m = FakeModel()
+    train_mod.add_time_budget(m, minutes=10)
+    t = FakeTrainer()
+    m.fn(t)
+    assert m.event == "on_fit_epoch_end" and not t.stop  # 30 s in
+    m.fn(t)
+    assert t.stop  # 700 s > 10 min
+
+    cfg = from_dict({"name": "x", "train": {"time": 0.5}})
+    with pytest.raises(ValueError, match="max_minutes"):
+        train_mod.train(cfg)

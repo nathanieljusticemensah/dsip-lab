@@ -41,6 +41,7 @@ class Item:
     group: str  # patient / slide id used to keep related images in one split
     split: str = ""
     dst_name: str = ""
+    stratum: str = ""  # e.g. image source: each (label, stratum) is split in the same proportions
 
 
 def _is_excluded(rel: str, patterns: list[str]) -> bool:
@@ -105,12 +106,18 @@ def _split_items(items: list[Item], cfg: Config, rng: random.Random) -> None:
         for k, its in groups.items():
             for it in its:
                 it.split = mapping[k]
-    else:  # stratified per class
+    else:  # stratified per class (and per stratum, e.g. image source, with data.stratify_level)
         by_label = defaultdict(list)
         for it in items:
-            by_label[it.label].append(it)
-        for its in by_label.values():
-            rng.shuffle(its)
+            by_label[(it.label, it.stratum)].append(it)
+        for (label, stratum), its in by_label.items():  # insertion order: keeps existing splits unchanged
+            if cfg.stratify_level is not None:
+                # own shuffle per (label, stratum): a stratum's split doesn't depend on which other
+                # strata are present, so e.g. an nlm-only config gets the very same nlm test images
+                its.sort(key=lambda it: it.src.name)
+                random.Random(f"{cfg.seed}:{label}:{stratum}").shuffle(its)
+            else:
+                rng.shuffle(its)
             mapping = assign(list(range(len(its))), [1] * len(its))
             for i, it in enumerate(its):
                 it.split = mapping[i]
@@ -213,7 +220,14 @@ def collect_classify(cfg: Config) -> list[Item]:
                 group = p.relative_to(root).as_posix()
         else:
             group = p.relative_to(root).as_posix()
-        items.append(Item(p, label, group, dst_name=_unique_name(p, root)))
+        stratum = ""
+        if cfg.stratify_level is not None:
+            parts = p.relative_to(root).parts[:-1]
+            idx = len(parts) - 1 - int(cfg.stratify_level)
+            if idx < 0:
+                raise ValueError(f"{p} has no folder {cfg.stratify_level} level(s) above its class folder (data.stratify_level)")
+            stratum = parts[idx]
+        items.append(Item(p, label, group, dst_name=_unique_name(p, root), stratum=stratum))
     if pattern is not None:
         n_groups = len({it.group for it in items})
         print(f"Grouping by file-name pattern: {n_groups} groups (patients/slides)")
@@ -234,6 +248,9 @@ def prepare_classify(cfg: Config, overwrite: bool = False, workers: int = 8) -> 
         items = _dedupe(items)
     counts = Counter(it.label for it in items)
     print(f"Found {len(items)} images in {len(counts)} classes: {dict(counts)}")
+    if cfg.stratify_level is not None:
+        strata = Counter((it.stratum, it.label) for it in items)
+        print(f"  Split separately for each source and class: {dict(sorted(strata.items()))}")
     small = [c for c, n in counts.items() if n < 10]
     if small:
         print(f"  WARNING: classes with < 10 images (wrong folder?): {small}")

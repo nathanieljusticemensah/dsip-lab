@@ -151,6 +151,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--limit", type=int, help="Only use N images (quick test)")
     p.add_argument("--split-depth", type=float, help="Segmentation h-maxima depth (fraction of cell radius)")
 
+    # ---- tuberculosis chest X-rays ----
+    p = sub.add_parser("convert-tb", help="Clean the Kaggle TB chest X-ray database: greyscale, de-duplicate, sort by source")
+    p.add_argument("--src", required=True, help="Unzipped TB_Chest_Radiography_Database folder (with the .metadata.xlsx files)")
+    p.add_argument("--out", default="data/raw/tb_clean")
+    p.add_argument("--corr", type=float, default=0.98, help="Thumbnail correlation above which two images count as duplicates")
+    p.add_argument("--overwrite", action="store_true")
+
+    p = sub.add_parser("tb-report", help="Metrics of a trained run per image source (the nlm row is the honest one)")
+    p.add_argument("run", help="Run folder (YOLO or classical) evaluated on the test split")
+
     p = sub.add_parser("smear-demo", help="Web demo on whole smears: outlined cells, parasitaemia, every step")
     p.add_argument("--classical", required=True, help="Run folder of `dsip classical`")
     p.add_argument("--detector", help="Detector run folder (optional)")
@@ -246,6 +256,14 @@ def main(argv: list[str] | None = None) -> int:
         from dsip.classical import train_classical
 
         train_classical(load_config(args.config), tuple(args.models), workers=args.workers, max_train=args.max_train, threshold=args.threshold)
+    elif args.cmd == "convert-tb":
+        from dsip.tb import convert as convert_tb
+
+        convert_tb(args.src, args.out, corr=args.corr, overwrite=args.overwrite)
+    elif args.cmd == "tb-report":
+        from dsip.tb import source_report
+
+        source_report(args.run)
     elif args.cmd == "smear-demo":
         from dsip.smear_demo import smear_demo
 

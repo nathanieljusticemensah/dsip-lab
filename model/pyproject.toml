@@ -17,6 +17,7 @@ dependencies = [
 
 [project.optional-dependencies]
 demo = ["gradio>=6.0"]
+tb = ["openpyxl>=3.1"]  # reads the TB database's .metadata.xlsx files (dsip convert-tb)
 dev = ["pytest>=8.0"]
 
 [project.scripts]

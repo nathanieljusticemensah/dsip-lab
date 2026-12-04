@@ -1,0 +1,57 @@
+# Tuberculosis: classify chest X-rays as tuberculosis vs normal, classical (lung-field
+# features + SVM / Random Forest) and deep learning (YOLO classifier).
+#
+# Data: Kaggle "Tuberculosis (TB) Chest X-ray Database" (Rahman et al., IEEE Access 2020),
+# https://www.kaggle.com/datasets/tawsifurrahman/tuberculosis-tb-chest-xray-dataset
+# Licence: copyright of the authors; cite the paper, don't redistribute the images.
+#
+# READ THIS FIRST: the database mixes sources, and two of them hold only one class
+# (rsna: only normal, belarus: only TB). 392 of the 700 TB files are tinted RGB, no normal
+# file is. A model can score well by spotting the source. So:
+#   1. dsip convert-tb --src data/raw/tb_kaggle_database/TB_Chest_Radiography_Database
+#      (true greyscale, duplicates removed, sorted into <source>/<label>/)
+#   2. dsip prepare -c configs/tb_cxr.yaml     (each source/label pair split the same way)
+#   3. dsip classical -c configs/tb_cxr.yaml   (CPU)   and/or   dsip train -c configs/tb_cxr.yaml (GPU)
+#   4. dsip tb-report runs/tb_cxr/<run>        -> report the nlm row as the headline
+# Kaggle: notebooks/tb_prepare_classical_kaggle.ipynb (CPU) then notebooks/tb_train_gpu_kaggle.ipynb (T4).
+
+name: tb_cxr
+task: classify
+
+data:
+  source: data/raw/tb_clean
+  stratify_level: 1      # <source>/<label>/: split every source and class in the same proportions
+  split: {val: 0.15, test: 0.15}
+  # No over/undersampling. Oversampling TB would mostly copy NLM TB images (rsna has no TB),
+  # so training nlm images would become ~83% TB and the model would learn "looks like NLM = TB".
+  # The 5:1 imbalance is handled by the ROC/AUC and the score cut-off instead.
+  balance: none
+  max_per_class: null
+
+positive_class: tuberculosis
+
+classical:
+  features: cxr          # lung-field segmentation + intensity / zone / texture / Fourier features
+
+# Done once by `prepare`, so the GPU's data loader only reads small, ready images.
+preprocess:
+  - grayscale            # belt and braces: convert-tb already removed the tint
+  - clahe: {clip_limit: 2.0, tile_grid: 8}
+  - resize: {size: 256}
+
+model: yolo11s-cls.pt
+
+train:
+  imgsz: 256
+  epochs: 40
+  patience: 8            # stop when validation accuracy hasn't improved for 8 epochs
+  max_minutes: 25        # hard ceiling on training time (see dsip/train.py)
+  batch: 64
+  workers: 4             # Kaggle has 4 CPU cores
+  cache: ram             # ~3,000 small images: decode once, not every epoch
+  amp: true              # mixed precision: about 2x faster on a T4
+  fliplr: 0.0            # no mirror images: the heart is on the left in every real X-ray
+  hsv_h: 0.0             # greyscale images: colour augmentation does nothing useful
+  hsv_s: 0.0
+  hsv_v: 0.3
+  erasing: 0.2
