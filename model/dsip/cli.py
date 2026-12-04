@@ -182,6 +182,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--note", default="", help="Line shown under the result, e.g. how the model was trained")
     p.add_argument("--share", action="store_true", help="Create a public link")
     p.add_argument("--port", type=int, default=7860)
+
+    p = sub.add_parser("tb-demo", help="Web demo on chest X-rays: TB score, lung crop, where the score comes from")
+    p.add_argument("--run", help="YOLO classifier run folder (e.g. runs/tb_nlm/yolo)")
+    p.add_argument("-c", "--config", help="Config; uses its latest run when --run is not given")
+    p.add_argument("--classical", help="Run folder of `dsip classical` to compare with (optional)")
+    p.add_argument("--samples", help="Folder of example X-rays (<hospital>/<label>/*.png shows the known answers)")
+    p.add_argument("--note", default="", help="Line shown under the result, e.g. how the model was trained")
+    p.add_argument("--no-explain", action="store_true", help="Skip the occlusion map (faster on slow machines)")
+    p.add_argument("--share", action="store_true", help="Create a public link")
+    p.add_argument("--port", type=int, default=7860)
     return ap
 
 
@@ -296,6 +306,19 @@ def main(argv: list[str] | None = None) -> int:
             detector_config=args.detector_config,
             samples=args.samples,
             note=args.note,
+            share=args.share,
+            port=args.port,
+        )
+    elif args.cmd == "tb-demo":
+        from dsip.tb_demo import tb_demo
+
+        tb_demo(
+            run=args.run,
+            config=args.config,
+            classical=args.classical,
+            samples=args.samples,
+            note=args.note,
+            explain=not args.no_explain,
             share=args.share,
             port=args.port,
         )

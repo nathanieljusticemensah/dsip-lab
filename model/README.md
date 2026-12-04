@@ -539,6 +539,13 @@ dsip segment  path/to/smear.png                 # Otsu + watershed cell count, s
 dsip classical -c configs/X.yaml [--models svm rf]  # features + SVM / Random Forest, same splits as YOLO
 dsip parasitaemia --classical runs/... --detector-config configs/malaria_detection.yaml
 dsip smear-demo --classical runs/... --samples path/to/smears   # web demo on whole smears
+
+# tuberculosis project: chest X-rays (see the comments in configs/tb_nlm.yaml)
+dsip convert-nlm --src <shenzhen>/images <montgomery>/images  # original NLM release -> <hospital>/<label>/
+dsip trace-test data/prepared/tb_nlm --strict --require montgomery  # can the label be read from file traces?
+dsip tb-report runs/tb_nlm/<run>                # test metrics per hospital (montgomery = external)
+dsip tb-demo --run runs/tb_nlm/yolo --classical runs/tb_nlm/classical_rf_... --samples data/demo_cxr
+                                                # web demo: TB score, lung crop, where the score comes from
 ```
 
 Add `--run runs/<name>/<date-time>` to `evaluate`, `predict`, `export` or `demo` to use a specific run instead of the latest one.

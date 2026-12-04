@@ -210,6 +210,12 @@ def lung_crop(img: np.ndarray, margin: float = 0.1) -> np.ndarray:
     an opacity hides part of one lung, the crop still covers both, so disease doesn't change the
     framing.
     """
+    (y0, y1, x0, x1), _ = lung_box(img, margin)
+    return img[y0:y1, x0:x1]
+
+
+def lung_box(img: np.ndarray, margin: float = 0.1) -> tuple[tuple[int, int, int, int], bool]:
+    """Pixel box (y0, y1, x0, x1) that ``lung_crop`` keeps, and whether the lungs were found."""
     from dsip.cxr import SIZE, lung_mask
 
     gray = img if img.ndim == 2 else cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
@@ -224,7 +230,7 @@ def lung_crop(img: np.ndarray, margin: float = 0.1) -> np.ndarray:
     my, mx = margin * (y1 - y0), margin * (x1 - x0)
     y0, y1 = max(0.0, y0 - my), min(1.0, y1 + my)
     x0, x1 = max(0.0, x0 - mx), min(1.0, x1 + mx)
-    return img[int(y0 * h) : int(np.ceil(y1 * h)), int(x0 * w) : int(np.ceil(x1 * w))]
+    return (int(y0 * h), int(np.ceil(y1 * h)), int(x0 * w), int(np.ceil(x1 * w))), found
 
 
 @register("clahe")
