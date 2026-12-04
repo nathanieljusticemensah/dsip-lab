@@ -226,3 +226,64 @@ def test_time_budget_stops_training_and_time_option_is_refused(monkeypatch):
     cfg = from_dict({"name": "x", "train": {"time": 0.5}})
     with pytest.raises(ValueError, match="max_minutes"):
         train_mod.train(cfg)
+
+
+# ------------------------------------------------------------------ original NLM release + trace test
+
+
+def _fake_nlm(root: Path, n: int = 14) -> None:
+    for h, (prefix, folder) in enumerate((("CHNCXR", "shenzhen"), ("MCUCXR", "montgomery"))):
+        d = root / folder / "images"
+        d.mkdir(parents=True)
+        for i in range(1, n + 1):
+            tb = i % 2 == 0
+            g = cv2.resize(_cxr(5000 + 100 * h + i, tb), (600, 500))
+            if prefix == "MCUCXR":
+                g = g.astype(np.uint16) * 257  # 16-bit file, like some original releases
+            cv2.imwrite(str(d / f"{prefix}_{i:04d}_{int(tb)}.png"), g)
+        cv2.imwrite(str(d / f"{prefix}_mask.png"), np.zeros((10, 10), np.uint8))  # not an X-ray name
+
+
+def test_convert_nlm_reads_labels_and_hospitals_from_names(tmp_path):
+    from dsip.tb import convert_nlm
+
+    _fake_nlm(tmp_path / "raw")
+    s = convert_nlm([tmp_path / "raw" / "shenzhen", tmp_path / "raw" / "montgomery"], tmp_path / "clean", max_side=256)
+    assert s["kept"] == {"montgomery/normal": 7, "montgomery/tuberculosis": 7, "shenzhen/normal": 7, "shenzhen/tuberculosis": 7}
+    img = cv2.imread(str(next((tmp_path / "clean" / "montgomery" / "normal").iterdir())), cv2.IMREAD_UNCHANGED)
+    assert img.dtype == np.uint8 and img.ndim == 2 and max(img.shape) == 256
+    with pytest.raises(ValueError, match="more than once"):
+        convert_nlm([tmp_path / "raw" / "shenzhen", tmp_path / "raw" / "shenzhen"], tmp_path / "clean2")
+
+
+def _write_clean_tree(root: Path, clip_tb_black: bool, n: int = 30) -> None:
+    for i in range(2 * n):
+        tb = i % 2 == 1
+        g = _cxr(9000 + i, tb)
+        g = np.clip(g.astype(int), 3, 255).astype(np.uint8)  # no pure black anywhere ...
+        if tb and clip_tb_black:
+            g[g < 40] = 0  # ... except a clipping step applied to TB files only
+        d = root / "hospital" / ("tuberculosis" if tb else "normal")
+        d.mkdir(parents=True, exist_ok=True)
+        cv2.imwrite(str(d / f"x{i}.png"), g)
+
+
+def test_trace_test_passes_on_same_processing_and_fails_on_a_shortcut(tmp_path):
+    from dsip.tb import trace_test
+
+    _write_clean_tree(tmp_path / "same", clip_tb_black=False)
+    _write_clean_tree(tmp_path / "shortcut", clip_tb_black=True)
+    ok = trace_test(tmp_path / "same")
+    bad = trace_test(tmp_path / "shortcut")
+    assert ok["passed"] and ok["max_auc"] < 0.7, ok
+    assert not bad["passed"] and bad["max_auc"] > 0.9, bad
+    assert (tmp_path / "shortcut" / "trace_test.json").exists()
+
+
+def test_trace_test_cli_strict_exit_code(tmp_path):
+    from dsip.cli import main
+
+    _write_clean_tree(tmp_path / "shortcut", clip_tb_black=True)
+    _write_clean_tree(tmp_path / "same", clip_tb_black=False)
+    assert main(["trace-test", str(tmp_path / "shortcut"), "--strict"]) == 1
+    assert main(["trace-test", str(tmp_path / "same"), "--strict"]) == 0

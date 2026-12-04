@@ -1,0 +1,55 @@
+# Tuberculosis: the HONEST benchmark. Original NLM release, Shenzhen (China) + Montgomery (USA):
+# one X-ray per patient, normal and TB images from the same hospitals AND made the same way.
+#
+# Why not configs/tb_cxr.yaml (Kaggle TB database)? Its classes can be told apart from how the
+# files were produced, even within its NLM part (`dsip trace-test`: AUC ~0.9 from processing
+# traces alone). Keep that one to SHOW shortcut learning; report the numbers from this one.
+#
+# Data (Kaggle copies of the NIH release, Jaeger et al., Quant Imaging Med Surg 2014, cite it):
+#   https://www.kaggle.com/datasets/raddar/tuberculosis-chest-xrays-shenzhen
+#   https://www.kaggle.com/datasets/raddar/tuberculosis-chest-xrays-montgomery
+# 1. dsip convert-nlm --src <shenzhen>/images <montgomery>/images     (-> data/raw/nlm_clean)
+# 2. dsip trace-test data/raw/nlm_clean --strict                      (must pass)
+# 3. dsip prepare -c configs/tb_nlm.yaml
+# 4. dsip classical -c configs/tb_nlm.yaml  (CPU)  and/or  dsip train -c configs/tb_nlm.yaml  (GPU)
+# 5. dsip tb-report runs/tb_nlm/<run>       (the "all" row is the headline; per hospital below it)
+# Kaggle: notebooks/tb_prepare_classical_kaggle.ipynb (CPU) then notebooks/tb_train_gpu_kaggle.ipynb (T4).
+
+name: tb_nlm
+task: classify
+
+data:
+  source: data/raw/nlm_clean
+  stratify_level: 1      # <hospital>/<label>/: split Shenzhen and Montgomery, each class, the same way
+  split: {val: 0.15, test: 0.15}
+  # Classes are nearly balanced here (Shenzhen 326 normal / 336 TB, Montgomery 80 / 58).
+  balance: none
+  max_per_class: null
+
+positive_class: tuberculosis
+
+classical:
+  features: cxr          # lung-field segmentation + intensity / zone / texture / Fourier features
+
+# Done once by `prepare`, so the GPU's data loader only reads small, ready images.
+preprocess:
+  - grayscale            # convert-nlm already saves one-channel grey; kept for safety
+  - clahe: {clip_limit: 2.0, tile_grid: 8}
+  - resize: {size: 256}
+
+model: yolo11s-cls.pt
+
+train:
+  imgsz: 256
+  epochs: 40
+  patience: 8            # stop when validation accuracy hasn't improved for 8 epochs
+  max_minutes: 15        # hard ceiling on training time (see dsip/train.py)
+  batch: 64
+  workers: 4             # Kaggle has 4 CPU cores
+  cache: ram             # ~560 small training images: decode once, not every epoch
+  amp: true              # mixed precision: about 2x faster on a T4
+  fliplr: 0.0            # no mirror images: the heart is on the left in every real X-ray
+  hsv_h: 0.0             # greyscale images: colour augmentation does nothing useful
+  hsv_s: 0.0
+  hsv_v: 0.3
+  erasing: 0.2

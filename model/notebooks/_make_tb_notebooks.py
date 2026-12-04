@@ -2,8 +2,8 @@
 
     python notebooks/_make_tb_notebooks.py
 
-tb_prepare_classical_kaggle.ipynb  CPU only (no GPU quota): clean, split, classical models
-tb_train_gpu_kaggle.ipynb          T4 GPU: YOLO classifier on notebook A's prepared data
+tb_prepare_classical_kaggle.ipynb  CPU only (no GPU quota): trace tests, clean, split, classical
+tb_train_gpu_kaggle.ipynb          T4 GPU: YOLO classifier on the NLM benchmark (only if A's trace test passed)
 
 Kept as a script so the notebooks stay in sync and never contain outputs.
 """
@@ -60,69 +60,71 @@ def notebook(cells: list[dict]) -> dict:
 
 PREPARE = [
     md("""
-# DSIP Lab, tuberculosis (A): prepare the data and train the classical models (CPU)
+# DSIP Lab, tuberculosis (A): check the data, prepare it, train the classical models (CPU)
 
-Runs on **CPU only**, so it uses none of your GPU quota. Its output (the prepared images and the
-classical results) is the input of notebook B, which trains YOLO on the T4.
+Runs on **CPU only**, so it uses none of your GPU quota. Its output (prepared images, the
+processing-trace tests and the classical results) is the input of notebook B (YOLO on the T4).
 
-Settings: Accelerator **None**, Internet **on**. Input: the Kaggle dataset
-`tawsifurrahman/tuberculosis-tb-chest-xray-dataset`.
+* **Benchmark:** the original NLM release, Shenzhen + Montgomery (`configs/tb_nlm.yaml`).
+  It must pass `dsip trace-test` (label NOT readable from file-processing traces), or this
+  notebook stops and notebook B must not be run.
+* **Shortcut demonstration:** the Kaggle TB database (`configs/tb_cxr.yaml`) fails that test;
+  its classical scores are kept only to show how inflated such numbers are.
+
+Settings: Accelerator **None**, Internet **on**. Inputs: `raddar/tuberculosis-chest-xrays-shenzhen`,
+`raddar/tuberculosis-chest-xrays-montgomery`, `tawsifurrahman/tuberculosis-tb-chest-xray-dataset`.
 
 Educational use only, not for clinical diagnosis.
 """),
     code(r'''
-# Fail fast: check the input before installing anything
+# Fail fast: find every input before installing anything
 import glob, os
-found = glob.glob("/kaggle/input/**/TB_Chest_Radiography_Database", recursive=True)
-assert found, "Dataset not attached: add tawsifurrahman/tuberculosis-tb-chest-xray-dataset as input"
-DB = found[0]
-print("Dataset:", DB)
-for f in ("Normal.metadata.xlsx", "Tuberculosis.metadata.xlsx"):
-    assert os.path.exists(f"{DB}/{f}"), f"{f} missing from the dataset"
-n_normal, n_tb = len(os.listdir(f"{DB}/Normal")), len(os.listdir(f"{DB}/Tuberculosis"))
-print(f"Normal: {n_normal}, Tuberculosis: {n_tb}")
-assert (n_normal, n_tb) == (3500, 700), "Unexpected image counts: is this the right dataset version?"
+def find(pattern, what):
+    hits = glob.glob(f"/kaggle/input/**/{pattern}", recursive=True)
+    assert hits, f"{what} is not attached as an input"
+    return os.path.dirname(hits[0])
+SHENZHEN = find("CHNCXR_0001_0.png", "raddar/tuberculosis-chest-xrays-shenzhen")
+MONTGOMERY = find("MCUCXR_0001_0.png", "raddar/tuberculosis-chest-xrays-montgomery")
+DB = find("TB_Chest_Radiography_Database/Normal.metadata.xlsx", "tawsifurrahman/tuberculosis-tb-chest-xray-dataset")
+for name, d, n in (("Shenzhen", SHENZHEN, 662), ("Montgomery", MONTGOMERY, 138)):
+    k = len(glob.glob(f"{d}/*_[01].png"))
+    print(f"{name}: {k} X-rays in {d}")
+    assert k == n, f"Expected {n} {name} X-rays, found {k}"
+print("Kaggle TB database:", DB)
 '''),
     code(SETUP),
-    md("## 1. Clean: true greyscale, remove duplicates, sort by source"),
+    md("## 1. Benchmark data: clean the original NLM X-rays, then the processing-trace test (must pass)"),
+    code(r'''
+sh(f'dsip convert-nlm --src "{SHENZHEN}" "{MONTGOMERY}" --out data/raw/nlm_clean')
+sh("dsip trace-test data/raw/nlm_clean --strict")   # stops here if the classes differ in how the files were made
+'''),
+    md("## 2. Shortcut demonstration: the Kaggle TB database (expected to FAIL the trace test)"),
     code(r'''
 sh(f'dsip convert-tb --src "{DB}" --out data/raw/tb_clean')
-s = json.load(open("data/raw/tb_clean/convert_summary.json"))
-assert s["kept_total"] > 4000 and s["dropped_label_conflicts"] == 0, s
+subprocess.run("dsip trace-test data/raw/tb_clean", shell=True)   # no --strict: failing is the point
 '''),
-    md("## 2. Split each source and class the same way, and preprocess once (greyscale, CLAHE, 256 px)"),
+    md("## 3. Split (each hospital/source and class the same way) and preprocess once"),
     code(r'''
-import csv
-for c in ("tb_cxr", "tb_cxr_nlm_only"):
+for c in ("tb_nlm", "tb_cxr"):
     sh(f"dsip prepare -c configs/{c}.yaml --workers 4")
-
-def nlm(name):
-    out = {}
-    for r in csv.DictReader(open(f"data/prepared/{name}/manifest.csv")):
-        if "/nlm/" in r["source"]:
-            out.setdefault(r["split"], set()).add(r["source"])
-    return out
-a, b = nlm("tb_cxr"), nlm("tb_cxr_nlm_only")
-assert a == b, "The two configs must have the same nlm images in every split"
-print({k: len(v) for k, v in a.items()}, "nlm images per split, identical in both configs")
 '''),
-    md("## 3. Classical models (lung-field features + SVM / Random Forest), and the per-source report"),
+    md("## 4. Classical models (lung-field features + SVM / Random Forest) and the per-source reports"),
     code(r'''
-import glob
-for c in ("tb_cxr", "tb_cxr_nlm_only"):
+for c in ("tb_nlm", "tb_cxr"):
     sh(f"dsip classical -c configs/{c}.yaml --workers 4")
     for run in sorted(glob.glob(f"runs/{c}/classical_*")):
         sh(f"dsip tb-report {run}")
 '''),
-    md("## 4. Save: prepared data (for notebook B) and the classical results"),
+    md("## 5. Save: prepared benchmark data (for notebook B), trace tests, classical results"),
     code(r'''
 OUT = "/kaggle/working"
-for name in ("tb_cxr", "tb_cxr_nlm_only"):
-    shutil.copytree(f"data/prepared/{name}", f"{OUT}/prepared/{name}", dirs_exist_ok=True,
-                    ignore=shutil.ignore_patterns("features_*.npz"))
+shutil.copytree("data/prepared/tb_nlm", f"{OUT}/prepared/tb_nlm", dirs_exist_ok=True,
+                ignore=shutil.ignore_patterns("features_*.npz"))
+for d in ("nlm_clean", "tb_clean"):
+    os.makedirs(f"{OUT}/checks/{d}", exist_ok=True)
+    for f in ("trace_test.json", "convert_summary.json", "sources.csv"):
+        shutil.copy(f"data/raw/{d}/{f}", f"{OUT}/checks/{d}/{f}")
 shutil.copytree("runs", f"{OUT}/runs", dirs_exist_ok=True)
-for f in ("sources.csv", "convert_summary.json"):
-    shutil.copy(f"data/raw/tb_clean/{f}", f"{OUT}/{f}")
 print(subprocess.run(["du", "-sh", OUT], capture_output=True, text=True).stdout)
 '''),
 ]
@@ -131,34 +133,32 @@ TRAIN = [
     md("""
 # DSIP Lab, tuberculosis (B): train the YOLO classifier on the T4
 
-Input: the output of notebook A (prepared images). Settings: Accelerator **GPU T4**,
-Internet **on** (code and YOLO weights).
+Input: the output of notebook A. Settings: Accelerator **GPU T4**, Internet **on**.
 
 GPU time is spent only on training:
-1. checks that would fail later run first, before anything is installed;
-2. a 1-epoch trial on 10% of the data measures the speed and projects the full run;
-3. each real run has early stopping (`patience`) and a hard ceiling (`max_minutes`);
+1. checks run first, before anything is installed: T4 present, notebook A's data complete,
+   and its processing-trace test PASSED (no shortcut in the data);
+2. a 1-epoch trial catches errors and measures the speed;
+3. the real run has early stopping (`patience`) and a hard ceiling (`max_minutes`);
 4. only `best.pt` is kept.
 
 Educational use only, not for clinical diagnosis.
 """),
     code(r'''
-# Fail fast, before installing anything: GPU, input data, counts
-import csv, glob, os, subprocess
-found = glob.glob("/kaggle/input/**/prepared/tb_cxr/manifest.csv", recursive=True)
-assert found, "Notebook A's output is not attached: add dsip-tb-prepare-classical as input"
-IN = found[0].rsplit("/prepared/", 1)[0]
-print("Input:", IN)
+# Fail fast, before installing anything: GPU, input data, the shortcut test
+import csv, glob, json, os, subprocess
 smi = subprocess.run(["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader"], capture_output=True, text=True)
 print(smi.stdout or smi.stderr)
 assert smi.returncode == 0 and "T4" in smi.stdout, "No T4 GPU: set Accelerator to GPU T4 before running (this run would be wasted)"
-for name in ("tb_cxr", "tb_cxr_nlm_only"):
-    m = f"{IN}/prepared/{name}/manifest.csv"
-    assert os.path.exists(m), f"{m} missing: run notebook A and add its output as input"
-    rows = list(csv.DictReader(open(m)))
-    missing = [r["file"] for r in rows if not os.path.exists(f"{IN}/prepared/{name}/{r['file']}")]
-    assert not missing, f"{len(missing)} prepared images missing in {name}, e.g. {missing[:2]}"
-    print(name, len(rows), "prepared images, all present")
+found = glob.glob("/kaggle/input/**/prepared/tb_nlm/manifest.csv", recursive=True)
+assert found, "Notebook A's output is not attached: add dsip-tb-prepare-classical as input"
+IN = found[0].rsplit("/prepared/", 1)[0]
+trace = json.load(open(f"{IN}/checks/nlm_clean/trace_test.json"))
+assert trace["passed"], f"The benchmark data failed the processing-trace test ({trace['max_auc']:.3f}): training would learn a shortcut"
+rows = list(csv.DictReader(open(found[0])))
+missing = [r["file"] for r in rows if not os.path.exists(f"{IN}/prepared/tb_nlm/{r['file']}")]
+assert not missing, f"{len(missing)} prepared images missing, e.g. {missing[:2]}"
+print(f"Input: {IN}; {len(rows)} prepared images; trace test passed (max AUC {trace['max_auc']:.3f})")
 '''),
     code(SETUP),
     code(r'''
@@ -166,40 +166,30 @@ import torch
 assert torch.cuda.is_available(), "PyTorch can't see the GPU"
 print(torch.__version__, torch.cuda.get_device_name(0))
 # the prepared images go to local disk (Ultralytics writes small cache files next to them)
-for name in ("tb_cxr", "tb_cxr_nlm_only"):
-    shutil.copytree(f"{IN}/prepared/{name}", f"data/prepared/{name}", dirs_exist_ok=True)
+shutil.copytree(f"{IN}/prepared/tb_nlm", "data/prepared/tb_nlm", dirs_exist_ok=True)
 '''),
-    md("## 1. Trial: 1 epoch on 10% of the data (catches errors, measures speed)"),
+    md("## 1. Trial: 1 epoch (catches errors, measures speed)"),
     code(r'''
 t = time.time()
-sh("dsip train -c configs/tb_cxr.yaml --device 0 --epochs 1 --fraction 0.1 --name trial --no-eval")
+sh("dsip train -c configs/tb_nlm.yaml --device 0 --epochs 1 --name trial --no-eval")
 trial_s = time.time() - t
-shutil.rmtree("runs/tb_cxr/trial", ignore_errors=True)
-# a full epoch is ~10x the trial's training part; the trial also includes start-up (weights, caching)
-per_epoch_min = trial_s * 10 / 60
-print(f"Trial: {trial_s:.0f} s. Rough full epoch: <= {per_epoch_min:.1f} min; "
-      f"40 epochs would be <= {40 * per_epoch_min:.0f} min, the config's ceiling is 25 min.")
+shutil.rmtree("runs/tb_nlm/trial", ignore_errors=True)
+print(f"Trial epoch incl. start-up: {trial_s:.0f} s; 40 epochs would be at most ~{40 * trial_s / 60:.0f} min, "
+      "the config's ceiling is 15 min and early stopping usually ends it sooner.")
 '''),
-    md("## 2. Train on all sources, then on NLM only (the shortcut experiment)"),
+    md("## 2. Train on the benchmark (evaluates on the test split at the end), then the per-hospital report"),
     code(r'''
-results = {}
-for c, minutes in (("tb_cxr", 25), ("tb_cxr_nlm_only", 10)):
-    t = time.time()
-    sh(f"dsip train -c configs/{c}.yaml --device 0 --name yolo")
-    results[c] = round((time.time() - t) / 60, 1)
-    sh(f"dsip tb-report runs/{c}/yolo")
-print("Minutes per run:", results)
+t = time.time()
+sh("dsip train -c configs/tb_nlm.yaml --device 0 --name yolo")
+print(f"Training + evaluation: {(time.time() - t) / 60:.1f} min")
+sh("dsip tb-report runs/tb_nlm/yolo")
 '''),
-    md("## 3. Save the runs (best weights, plots, metrics, per-source reports)"),
+    md("## 3. Save the run (best weights, plots, metrics, per-hospital report)"),
     code(r'''
-OUT = "/kaggle/working/runs"
-for c in ("tb_cxr", "tb_cxr_nlm_only"):
-    shutil.copytree(f"runs/{c}/yolo", f"{OUT}/{c}/yolo", dirs_exist_ok=True,
-                    ignore=shutil.ignore_patterns("last.pt", "epoch*.pt"))
+OUT = "/kaggle/working/runs/tb_nlm/yolo"
+shutil.copytree("runs/tb_nlm/yolo", OUT, dirs_exist_ok=True, ignore=shutil.ignore_patterns("last.pt", "epoch*.pt"))
 print(subprocess.run(["du", "-sh", OUT], capture_output=True, text=True).stdout)
-for c in ("tb_cxr", "tb_cxr_nlm_only"):
-    r = json.load(open(f"{OUT}/{c}/yolo/eval_test/source_report.json"))["by_source"]
-    print(c, {s: (v["n"], None if v["roc_auc"] is None else round(v["roc_auc"], 3)) for s, v in r.items()})
+print(json.dumps(json.load(open(f"{OUT}/eval_test/source_report.json"))["by_source"], indent=1))
 '''),
 ]
 

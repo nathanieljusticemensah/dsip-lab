@@ -158,6 +158,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--corr", type=float, default=0.98, help="Thumbnail correlation above which two images count as duplicates")
     p.add_argument("--overwrite", action="store_true")
 
+    p = sub.add_parser("convert-nlm", help="Clean the ORIGINAL NLM Shenzhen/Montgomery X-rays (label in the file name)")
+    p.add_argument("--src", nargs="+", required=True, help="Folder(s) with CHNCXR_*_[01].png / MCUCXR_*_[01].png")
+    p.add_argument("--out", default="data/raw/nlm_clean")
+    p.add_argument("--max-side", type=int, default=1024, help="Shrink so the longest side is at most this")
+    p.add_argument("--overwrite", action="store_true")
+
+    p = sub.add_parser("trace-test", help="Can the label be read from file-processing traces alone? (shortcut check)")
+    p.add_argument("root", help="Cleaned <source>/<label>/ folder (convert-tb / convert-nlm output)")
+    p.add_argument("--limit", type=float, default=0.70, help="AUC at or above which the test fails")
+    p.add_argument("--strict", action="store_true", help="Exit with an error if the test fails")
+
     p = sub.add_parser("tb-report", help="Metrics of a trained run per image source (the nlm row is the honest one)")
     p.add_argument("run", help="Run folder (YOLO or classical) evaluated on the test split")
 
@@ -260,6 +271,16 @@ def main(argv: list[str] | None = None) -> int:
         from dsip.tb import convert as convert_tb
 
         convert_tb(args.src, args.out, corr=args.corr, overwrite=args.overwrite)
+    elif args.cmd == "convert-nlm":
+        from dsip.tb import convert_nlm
+
+        convert_nlm(args.src, args.out, max_side=args.max_side, overwrite=args.overwrite)
+    elif args.cmd == "trace-test":
+        from dsip.tb import trace_test
+
+        r = trace_test(args.root, limit=args.limit)
+        if args.strict and not r["passed"]:
+            return 1
     elif args.cmd == "tb-report":
         from dsip.tb import source_report
 

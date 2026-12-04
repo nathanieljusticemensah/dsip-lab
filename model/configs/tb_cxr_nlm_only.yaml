@@ -2,7 +2,8 @@
 # The shortcut experiment: compare a model trained on all sources (tb_cxr.yaml) with one trained
 # here, on the SAME nlm test images (the split is per source, so they are identical).
 # If the all-sources model is not better on nlm despite 5x more data, the extra data mostly
-# taught it the source, not TB.
+# taught it the source, not TB. Note: the nlm part itself has a processing shortcut too
+# (`dsip trace-test`), so even these scores are inflated; the honest benchmark is tb_nlm.yaml.
 #   dsip prepare -c configs/tb_cxr_nlm_only.yaml   (after dsip convert-tb, see tb_cxr.yaml)
 #   dsip classical / dsip train -c configs/tb_cxr_nlm_only.yaml
 #   dsip tb-report runs/tb_cxr_nlm_only/<run>

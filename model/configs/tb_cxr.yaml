@@ -5,14 +5,16 @@
 # https://www.kaggle.com/datasets/tawsifurrahman/tuberculosis-tb-chest-xray-dataset
 # Licence: copyright of the authors; cite the paper, don't redistribute the images.
 #
-# READ THIS FIRST: the database mixes sources, and two of them hold only one class
-# (rsna: only normal, belarus: only TB). 392 of the 700 TB files are tinted RGB, no normal
-# file is. A model can score well by spotting the source. So:
+# READ THIS FIRST: use this config to SHOW shortcut learning, not to report TB accuracy.
+# The database mixes sources and two hold only one class (rsna: only normal, belarus: only
+# TB); 392 of the 700 TB files are tinted RGB, no normal file is; and even within its nlm part
+# the classes can be told apart from how the files were made (`dsip trace-test`: AUC ~0.9
+# without looking at the lungs). The honest benchmark is configs/tb_nlm.yaml. Steps:
 #   1. dsip convert-tb --src data/raw/tb_kaggle_database/TB_Chest_Radiography_Database
 #      (true greyscale, duplicates removed, sorted into <source>/<label>/)
 #   2. dsip prepare -c configs/tb_cxr.yaml     (each source/label pair split the same way)
 #   3. dsip classical -c configs/tb_cxr.yaml   (CPU)   and/or   dsip train -c configs/tb_cxr.yaml (GPU)
-#   4. dsip tb-report runs/tb_cxr/<run>        -> report the nlm row as the headline
+#   4. dsip tb-report runs/tb_cxr/<run>        -> per-source scores (all inflated by the shortcut)
 # Kaggle: notebooks/tb_prepare_classical_kaggle.ipynb (CPU) then notebooks/tb_train_gpu_kaggle.ipynb (T4).
 
 name: tb_cxr
