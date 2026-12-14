@@ -88,6 +88,71 @@ def result_html(scores: dict[str, float], positive: str, threshold: float, truth
     )
 
 
+# Ruifrok & Johnston (2001) H&E stain vectors (rows: haematoxylin, eosin, residual), in RGB optical density
+_HED = np.array([[0.65, 0.70, 0.29], [0.07, 0.99, 0.11], [0.27, 0.57, 0.78]])
+_HED = _HED / np.linalg.norm(_HED, axis=1, keepdims=True)
+
+
+H_FULL = 1.2  # haematoxylin optical density shown at full strength (~99th percentile of BreakHis)
+
+
+def haematoxylin(rgb: np.ndarray) -> np.ndarray:
+    """Colour deconvolution: how much haematoxylin (the purple stain of cell nuclei) each pixel
+    holds, as 8-bit grey (white = H_FULL or more). Beer-Lambert: optical density = -log(light
+    passed). A fixed scale, not per image, so images can be compared: tissue with few nuclei
+    stays pale."""
+    od = -np.log((rgb.astype(np.float64) + 1) / 256)
+    h = (od.reshape(-1, 3) @ np.linalg.inv(_HED))[:, 0].reshape(rgb.shape[:2])
+    return (np.clip(h / H_FULL, 0, 1) * 255).astype(np.uint8)
+
+
+def _lightness(bgr: np.ndarray) -> np.ndarray:
+    return cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB)[..., 0]
+
+
+def process(pred, bgr: np.ndarray, explain: bool = True) -> dict:
+    """Run one H&E image through the run's own preprocessing and the classifier.
+
+    Returns the scores, the steps to show [(RGB, caption)], and (with ``explain``) the occlusion
+    map. The first steps are what the model really gets; the last ones only illustrate."""
+    steps = [(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB), "1. Original: H&E stain, nuclei purple, tissue pink")]
+    x, before_clahe = bgr, None
+    for k, (name, out) in enumerate(pred.pipeline.trace(bgr), 2):
+        if name.startswith("clahe"):
+            before_clahe = x
+        x = out
+        steps.append((cv2.cvtColor(out, cv2.COLOR_BGR2RGB), f"{k}. {name}" + ("  (model input)" if k == len(pred.pipeline.steps) + 1 else "")))
+    _, scores = pred.classify(x)
+    if before_clahe is not None:  # make the contrast step visible: it works on lightness only
+        steps.append((cv2.cvtColor(_lightness(before_clahe), cv2.COLOR_GRAY2RGB), "Illustration: lightness before CLAHE"))
+        steps.append((cv2.cvtColor(_lightness(x), cv2.COLOR_GRAY2RGB), "Illustration: lightness after CLAHE (local contrast boost)"))
+    stained = before_clahe if before_clahe is not None else x  # real stain amounts, not contrast-boosted
+    h = haematoxylin(cv2.cvtColor(stained, cv2.COLOR_BGR2RGB)).astype(np.float32)[..., None] / 255
+    purple = (255 - h * (255 - np.array([75, 30, 120], np.float32))).astype(np.uint8)  # stain on white
+    steps.append((purple, "Illustration: haematoxylin only (colour deconvolution): the nuclei"))
+    out = {"scores": scores, "steps": steps, "heat": None, "max_drop": None}
+    if explain:
+        from dsip.tb_demo import occlusion_map
+
+        drop, out["heat"] = occlusion_map(pred, x)
+        out["max_drop"] = float(drop.max())
+    return out
+
+
+def heat_note(max_drop: float | None, score: float | None = None) -> str:
+    """One line on how to read the occlusion map, given the largest score drop and the score."""
+    if max_drop is None:
+        return ""
+    if max_drop >= 0.1:
+        text = f"Hiding the brightest part lowers the malignant score by {max_drop:.2f}: the score leans on that area."
+    elif score is not None and (score >= 0.9 or score <= 0.1):
+        text = (f"The model is so sure (score {score:.2f}) that hiding any one small part changes nothing "
+                f"(largest drop {max_drop:.2f}): it reads the whole tissue pattern, not one spot.")  # fmt: skip
+    else:
+        text = f"No single part changes the score much (largest drop {max_drop:.2f}): the evidence is spread over the tissue."
+    return f'<p class="br-lead">{text}</p>'
+
+
 START = '<div class="br-card"><p>Choose an example or upload a tissue image to start.</p></div>'
 
 
@@ -120,23 +185,27 @@ def contents(page, cfg, pred=None, run_dir: Path | None = None, samples=None) ->
                         [str(p) for p, _ in samples], label="Example images (test patients)", columns=3,
                         height=300, allow_preview=False, object_fit="cover", interactive=False,
                     )  # fmt: skip
-        gr.HTML('<h2 class="br-section">What the model sees</h2>'
-                '<p class="br-lead">After the run\'s own preprocessing: resized, then a gentle local contrast boost for the nuclei.</p>')  # fmt: skip
-        seen = gr.Image(show_label=False, interactive=False, height=300)
+        gr.HTML('<h2 class="br-section">Where the score comes from</h2>'
+                '<p class="br-lead">Brighter = the malignant score drops more when that part of the image is hidden.</p>')  # fmt: skip
+        heat = gr.Image(show_label=False, interactive=False, height=380)
+        heat_text = gr.HTML()
+        gr.HTML('<h2 class="br-section">How the program gets there</h2>'
+                '<p class="br-lead">The numbered steps are what the model gets. The illustrations show what the contrast '
+                "step changes and where the nuclei are.</p>")  # fmt: skip
+        steps = gr.Gallery(show_label=False, columns=3, height=620, object_fit="contain", interactive=False)
         gr.HTML('<h2 class="br-section">How good is this model?</h2>')
         gr.HTML(metrics_html(run_dir) if run_dir else "")
         state = gr.State(None)
 
         def analyse(rgb: np.ndarray, truth: str | None = None):
             bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR) if rgb.ndim == 3 else cv2.cvtColor(rgb, cv2.COLOR_GRAY2BGR)
-            x = pred.preprocess(bgr.astype(np.uint8))
-            _, scores = pred.classify(x)
-            return {"scores": scores, "truth": truth}, rgb, cv2.cvtColor(x, cv2.COLOR_BGR2RGB)
+            r = process(pred, bgr.astype(np.uint8))
+            return {"scores": r["scores"], "truth": truth}, rgb, r
 
-        def view(a, rgb, seen_rgb, t):
+        def view(a, rgb, r, t):
             if a is None:
-                return None, None, START, None
-            return a, rgb, result_html(a["scores"], positive, t, a["truth"]), seen_rgb
+                return None, None, START, None, "", []
+            return a, rgb, result_html(a["scores"], positive, t, a["truth"]), r["heat"], heat_note(r["max_drop"], float(a["scores"].get(positive, 0.0))), r["steps"]
 
         def on_upload(image, t):
             return view(*analyse(image), t) if image is not None else view(None, None, None, t)
@@ -160,7 +229,7 @@ def contents(page, cfg, pred=None, run_dir: Path | None = None, samples=None) ->
         def rethreshold(a, t):
             return result_html(a["scores"], positive, t, a["truth"]) if a else START
 
-        outputs = [state, shown, answer, seen]
+        outputs = [state, shown, answer, heat, heat_text, steps]
         upload.upload(on_upload, [upload, threshold], outputs)
         if samples:
             examples.select(on_sample, threshold, outputs)

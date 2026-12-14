@@ -198,3 +198,55 @@ def test_breast_known_answer_samples_and_home_summary(tmp_path):
     text = lab_demo._breast_finding({"pred": object(), "run_dir": tmp_path / "run"})
     assert "AUC 0.93" in text and "1,282" in text and "94%" in text and "66%" in text
     assert "in progress" in lab_demo._breast_finding({"pred": None})
+
+
+class FakeBreastPredictor:
+    """Malignant score = how purple the top-left quarter is (so the occlusion map has something to find)."""
+
+    def __init__(self):
+        self.cfg = from_dict({"name": "b", "positive_class": "malignant", "train": {"imgsz": 64},
+                              "preprocess": [{"resize": {"size": 64, "keep_aspect": True}}, {"clahe": {"clip_limit": 1.5}}]})  # fmt: skip
+        self.pipeline = self.cfg.pipeline
+        self.names = ["benign", "malignant"]
+        self.pos = 1
+        self.model = SimpleNamespace(predict=lambda batch, imgsz, verbose: [self._result(b) for b in batch])
+
+    @staticmethod
+    def _p(x):
+        h, w = x.shape[:2]
+        q = x[: h // 2, : w // 2].astype(float)
+        return float(np.clip((q[..., 0] - q[..., 1]).mean() / 100, 0, 1))  # blue minus green (BGR)
+
+    def _result(self, x):
+        p = self._p(x)
+        return SimpleNamespace(probs=SimpleNamespace(data=np.array([1 - p, p])))
+
+    def classify(self, x):
+        p = self._p(x)
+        return ("malignant" if p >= 0.5 else "benign"), {"benign": 1 - p, "malignant": p}
+
+
+def _he_image(nuclei: int, seed: int = 0) -> np.ndarray:
+    """Synthetic H&E: pink tissue with purple nuclei (BGR)."""
+    rng = np.random.default_rng(seed)
+    img = np.full((96, 128, 3), (200, 170, 235), np.uint8)  # pink (eosin)
+    for _ in range(nuclei):
+        cv2.circle(img, (int(rng.integers(0, 64)), int(rng.integers(0, 48))), 4, (150, 40, 90), -1)  # purple, top-left
+    return img
+
+
+def test_breast_process_shows_every_step_and_explains():
+    from dsip.breast_demo import haematoxylin, heat_note, process
+
+    r = process(FakeBreastPredictor(), _he_image(60))
+    captions = [c for _, c in r["steps"]]
+    assert captions[0].startswith("1. Original") and captions[1].startswith("2. resize") and captions[2].startswith("3. clahe")
+    assert "(model input)" in captions[2] and sum(c.startswith("Illustration") for c in captions) == 3
+    assert r["heat"] is not None and r["max_drop"] > 0 and r["heat"].shape[:2] == r["steps"][2][0].shape[:2]
+    assert "lowers the malignant score" in heat_note(0.3) and "largest drop" in heat_note(0.01, 0.5) and heat_note(None) == ""
+    assert "so sure (score 1.00)" in heat_note(0.0, 1.0) and "so sure (score 0.02)" in heat_note(0.0, 0.02)
+    assert process(FakeBreastPredictor(), _he_image(5), explain=False)["heat"] is None
+    # fixed scale: an image with many nuclei holds more haematoxylin than one with few
+    many = haematoxylin(cv2.cvtColor(_he_image(80), cv2.COLOR_BGR2RGB)).mean()
+    few = haematoxylin(cv2.cvtColor(_he_image(2), cv2.COLOR_BGR2RGB)).mean()
+    assert many > few * 2
